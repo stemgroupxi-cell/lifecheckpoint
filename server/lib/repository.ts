@@ -8,12 +8,16 @@ import type {
   AdvisorySeverity,
   DrrmAdvisoryRecord,
   EvacuationCenterRecord,
+  FloodCorridorRecord,
+  FloodCorridorStatus,
+  HouseholdMemberInfo,
   HouseholdProfileData,
   HouseholdRecord,
   IsoEvaluationInput,
   IsoEvaluationRecord,
   KitItemRecord,
   PushSubscriptionRecord,
+  RateLimitResult,
   SafetyCheckinRecord,
   SyncBundle,
   TelemetryCacheRecord,
@@ -63,6 +67,11 @@ export interface DataStore {
   createHousehold(name: string, inviteCode: string): Promise<HouseholdRecord>;
   getHouseholdById(id: string): Promise<HouseholdRecord | null>;
   getHouseholdByInviteCode(code: string): Promise<HouseholdRecord | null>;
+  getHouseholdMembers(householdId: string): Promise<HouseholdMemberInfo[]>;
+  regenerateHouseholdInviteCode(
+    householdId: string,
+    newCode: string,
+  ): Promise<HouseholdRecord | null>;
 
   getSyncBundle(householdId: string): Promise<SyncBundle | null>;
   upsertKitBatch(
@@ -110,6 +119,7 @@ export interface DataStore {
     patch: {
       isOpen?: boolean;
       capacityPeople?: number;
+      currentOccupancy?: number;
       name?: string;
       address?: string;
       city?: string;
@@ -163,7 +173,27 @@ export interface DataStore {
     userId: string | null;
   }): Promise<PushSubscriptionRecord>;
   deletePushSubscription(endpoint: string): Promise<boolean>;
-  getPushSubscriptions(limit?: number): Promise<PushSubscriptionRecord[]>;
+  getPushSubscriptions(limit?: number, offset?: number): Promise<PushSubscriptionRecord[]>;
+  getHouseholdAndAdminPushSubscriptions(
+    householdId: string,
+    excludeUserId: string | null,
+  ): Promise<PushSubscriptionRecord[]>;
+
+  getFloodCorridors(): Promise<FloodCorridorRecord[]>;
+  updateFloodCorridor(
+    id: string,
+    patch: {
+      status?: FloodCorridorStatus;
+      notes?: string;
+      updatedBy?: string;
+    },
+  ): Promise<FloodCorridorRecord | null>;
+
+  checkRateLimit(
+    key: string,
+    maxRequests: number,
+    windowMs: number,
+  ): Promise<RateLimitResult>;
 }
 
 function toIso(val: unknown): string {
@@ -294,12 +324,33 @@ function mapShelterRow(row: Record<string, unknown>): EvacuationCenterRecord {
     contactPerson: String(row.contact_person),
     contactNumber: String(row.contact_number),
     capacityPeople: Number(row.capacity_people ?? 500),
+    currentOccupancy: Math.max(0, Number(row.current_occupancy ?? 0)),
     isOpen: Boolean(row.is_open ?? true),
     facilities: String(row.facilities ?? ''),
     isOfficial: Boolean(row.is_official ?? false),
     createdByHouseholdId: row.created_by_household_id
       ? String(row.created_by_household_id)
       : null,
+    updatedAt: toIso(row.updated_at),
+  };
+}
+
+function mapFloodCorridorRow(row: Record<string, unknown>): FloodCorridorRecord {
+  const rawStatus = String(row.status ?? 'passable').toLowerCase();
+  const status: FloodCorridorStatus =
+    rawStatus === 'gutter_deep' ||
+    rawStatus === 'knee_deep' ||
+    rawStatus === 'impassable'
+      ? rawStatus
+      : 'passable';
+  return {
+    id: String(row.id),
+    corridor: String(row.corridor ?? ''),
+    district: String(row.district ?? ''),
+    nearestShelter: String(row.nearest_shelter ?? ''),
+    status,
+    notes: String(row.notes ?? ''),
+    updatedBy: String(row.updated_by ?? 'Manila DRRMO'),
     updatedAt: toIso(row.updated_at),
   };
 }
@@ -495,6 +546,37 @@ export class PostgresStore implements DataStore {
     const sql = await ensureSchema();
     const rows = await sql`
       SELECT * FROM households WHERE UPPER(invite_code) = UPPER(${code.trim()}) LIMIT 1
+    `;
+    return rows.length > 0 ? mapHouseholdRow(rows[0]) : null;
+  }
+
+  async getHouseholdMembers(householdId: string): Promise<HouseholdMemberInfo[]> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      SELECT id, full_name, email, role, created_at
+      FROM users
+      WHERE household_id = ${householdId} AND role = 'household'
+      ORDER BY created_at ASC
+    `;
+    return rows.map((row) => ({
+      id: String(row.id),
+      fullName: String(row.full_name ?? 'Member'),
+      email: String(row.email ?? ''),
+      role: row.role === 'admin' ? 'admin' : 'household',
+      createdAt: toIso(row.created_at),
+    }));
+  }
+
+  async regenerateHouseholdInviteCode(
+    householdId: string,
+    newCode: string,
+  ): Promise<HouseholdRecord | null> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      UPDATE households
+      SET invite_code = ${newCode.trim().toUpperCase()}, updated_at = NOW()
+      WHERE id = ${householdId}
+      RETURNING *
     `;
     return rows.length > 0 ? mapHouseholdRow(rows[0]) : null;
   }
@@ -723,7 +805,7 @@ export class PostgresStore implements DataStore {
         ? await sql`
             INSERT INTO evacuation_centers (
               id, name, address, city, latitude, longitude,
-              contact_person, contact_number, capacity_people, is_open, facilities,
+              contact_person, contact_number, capacity_people, current_occupancy, is_open, facilities,
               is_official, created_by_household_id, updated_at
             ) VALUES (
               ${shelter.id},
@@ -735,6 +817,7 @@ export class PostgresStore implements DataStore {
               ${shelter.contactPerson},
               ${shelter.contactNumber},
               ${shelter.capacityPeople},
+              ${Math.max(0, Math.round(shelter.currentOccupancy ?? 0))},
               ${shelter.isOpen},
               ${shelter.facilities},
               FALSE,
@@ -750,6 +833,7 @@ export class PostgresStore implements DataStore {
               contact_person = EXCLUDED.contact_person,
               contact_number = EXCLUDED.contact_number,
               capacity_people = EXCLUDED.capacity_people,
+              current_occupancy = EXCLUDED.current_occupancy,
               is_open = EXCLUDED.is_open,
               facilities = EXCLUDED.facilities,
               updated_at = NOW()
@@ -760,7 +844,7 @@ export class PostgresStore implements DataStore {
         : await sql`
             INSERT INTO evacuation_centers (
               id, name, address, city, latitude, longitude,
-              contact_person, contact_number, capacity_people, is_open, facilities,
+              contact_person, contact_number, capacity_people, current_occupancy, is_open, facilities,
               is_official, created_by_household_id, updated_at
             ) VALUES (
               ${shelter.id},
@@ -772,6 +856,7 @@ export class PostgresStore implements DataStore {
               ${shelter.contactPerson},
               ${shelter.contactNumber},
               ${shelter.capacityPeople},
+              ${Math.max(0, Math.round(shelter.currentOccupancy ?? 0))},
               ${shelter.isOpen},
               ${shelter.facilities},
               ${Boolean(shelter.isOfficial)},
@@ -787,6 +872,7 @@ export class PostgresStore implements DataStore {
               contact_person = EXCLUDED.contact_person,
               contact_number = EXCLUDED.contact_number,
               capacity_people = EXCLUDED.capacity_people,
+              current_occupancy = EXCLUDED.current_occupancy,
               is_open = EXCLUDED.is_open,
               facilities = EXCLUDED.facilities,
               is_official = EXCLUDED.is_official,
@@ -801,6 +887,7 @@ export class PostgresStore implements DataStore {
     patch: {
       isOpen?: boolean;
       capacityPeople?: number;
+      currentOccupancy?: number;
       name?: string;
       address?: string;
       city?: string;
@@ -817,6 +904,7 @@ export class PostgresStore implements DataStore {
       SET
         is_open = COALESCE(${patch.isOpen ?? null}, is_open),
         capacity_people = COALESCE(${patch.capacityPeople ?? null}, capacity_people),
+        current_occupancy = COALESCE(${patch.currentOccupancy ?? null}, current_occupancy),
         name = COALESCE(${patch.name ?? null}, name),
         address = COALESCE(${patch.address ?? null}, address),
         city = COALESCE(${patch.city ?? null}, city),
@@ -1094,7 +1182,14 @@ export class PostgresStore implements DataStore {
             ORDER BY is_active DESC, created_at DESC
             LIMIT 50
           ) a_row
-        ), '[]'::json) AS advisories_json
+        ), '[]'::json) AS advisories_json,
+        COALESCE((
+          SELECT json_agg(row_to_json(f_row))
+          FROM (
+            SELECT * FROM flood_corridors
+            ORDER BY corridor ASC
+          ) f_row
+        ), '[]'::json) AS flood_corridors_json
     `;
 
     const c = (rows[0] ?? {}) as Record<string, unknown>;
@@ -1102,6 +1197,7 @@ export class PostgresStore implements DataStore {
     const checkinRows = parseJsonArray<Record<string, unknown>>(c.checkins_json);
     const shelterRows = parseJsonArray<Record<string, unknown>>(c.shelters_json);
     const advisoryRows = parseJsonArray<Record<string, unknown>>(c.advisories_json);
+    const floodRows = parseJsonArray<Record<string, unknown>>(c.flood_corridors_json);
 
     const households: AdminHouseholdSummary[] = hhRows.map((row) => {
       const profile = parseJsonObject<HouseholdProfileData>(
@@ -1134,7 +1230,9 @@ export class PostgresStore implements DataStore {
         updatedAt: toIso(row.updated_at),
         profile,
         primaryMeetingPoint: String(plan.primaryMeetingPoint ?? ''),
-        secondaryMeetingPoint: String(plan.secondaryMeetingPoint ?? ''),
+        secondaryMeetingPoint: String(
+          plan.secondaryEvacuationSite ?? plan.secondaryMeetingPoint ?? '',
+        ),
         memberEmails: parseJsonArray<string>(row.member_emails).map(String),
       };
     });
@@ -1159,6 +1257,7 @@ export class PostgresStore implements DataStore {
       recentCheckins,
       shelters: shelterRows.map(mapShelterRow),
       advisories: advisoryRows.map(mapAdvisoryRow),
+      floodCorridors: floodRows.map(mapFloodCorridorRow),
     };
   }
 
@@ -1239,14 +1338,19 @@ export class PostgresStore implements DataStore {
     return rows.length > 0;
   }
 
-  async getPushSubscriptions(limit = 200): Promise<PushSubscriptionRecord[]> {
+  async getPushSubscriptions(
+    limit = 200,
+    offset = 0,
+  ): Promise<PushSubscriptionRecord[]> {
     const sql = await ensureSchema();
-    const safeLimit = Math.max(1, Math.min(500, Math.round(limit)));
+    const safeLimit = Math.max(1, Math.min(1000, Math.round(limit)));
+    const safeOffset = Math.max(0, Math.round(offset));
     const rows = await sql`
       SELECT endpoint, p256dh, auth, user_id, created_at, updated_at
       FROM push_subscriptions
       ORDER BY updated_at DESC
       LIMIT ${safeLimit}
+      OFFSET ${safeOffset}
     `;
     return rows.map((row) => ({
       endpoint: String(row.endpoint),
@@ -1256,6 +1360,101 @@ export class PostgresStore implements DataStore {
       createdAt: toIso(row.created_at),
       updatedAt: toIso(row.updated_at),
     }));
+  }
+
+  async getHouseholdAndAdminPushSubscriptions(
+    householdId: string,
+    excludeUserId: string | null,
+  ): Promise<PushSubscriptionRecord[]> {
+    const sql = await ensureSchema();
+    const rows = excludeUserId
+      ? await sql`
+          SELECT ps.endpoint, ps.p256dh, ps.auth, ps.user_id, ps.created_at, ps.updated_at
+          FROM push_subscriptions ps
+          INNER JOIN users u ON u.id = ps.user_id
+          WHERE (u.household_id = ${householdId} AND u.id <> ${excludeUserId})
+             OR u.role = 'admin'
+          ORDER BY ps.updated_at DESC
+          LIMIT 200
+        `
+      : await sql`
+          SELECT ps.endpoint, ps.p256dh, ps.auth, ps.user_id, ps.created_at, ps.updated_at
+          FROM push_subscriptions ps
+          INNER JOIN users u ON u.id = ps.user_id
+          WHERE u.household_id = ${householdId}
+             OR u.role = 'admin'
+          ORDER BY ps.updated_at DESC
+          LIMIT 200
+        `;
+    return rows.map((row) => ({
+      endpoint: String(row.endpoint),
+      p256dh: String(row.p256dh),
+      auth: String(row.auth),
+      userId: row.user_id ? String(row.user_id) : null,
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at),
+    }));
+  }
+
+  async getFloodCorridors(): Promise<FloodCorridorRecord[]> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      SELECT * FROM flood_corridors ORDER BY corridor ASC
+    `;
+    return rows.map(mapFloodCorridorRow);
+  }
+
+  async updateFloodCorridor(
+    id: string,
+    patch: {
+      status?: FloodCorridorStatus;
+      notes?: string;
+      updatedBy?: string;
+    },
+  ): Promise<FloodCorridorRecord | null> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      UPDATE flood_corridors
+      SET
+        status = COALESCE(${patch.status ?? null}, status),
+        notes = COALESCE(${patch.notes ?? null}, notes),
+        updated_by = COALESCE(${patch.updatedBy ?? null}, updated_by),
+        updated_at = NOW()
+      WHERE id = ${id}
+      RETURNING *
+    `;
+    return rows.length > 0 ? mapFloodCorridorRow(rows[0]) : null;
+  }
+
+  async checkRateLimit(
+    key: string,
+    maxRequests: number,
+    windowMs: number,
+  ): Promise<RateLimitResult> {
+    const sql = await ensureSchema();
+    const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+    const rows = await sql`
+      INSERT INTO api_rate_limits (rate_key, window_start, hit_count)
+      VALUES (${key}, NOW(), 1)
+      ON CONFLICT (rate_key) DO UPDATE SET
+        hit_count = CASE
+          WHEN api_rate_limits.window_start + (${windowSeconds} * INTERVAL '1 second') <= NOW() THEN 1
+          ELSE api_rate_limits.hit_count + 1
+        END,
+        window_start = CASE
+          WHEN api_rate_limits.window_start + (${windowSeconds} * INTERVAL '1 second') <= NOW() THEN NOW()
+          ELSE api_rate_limits.window_start
+        END
+      RETURNING hit_count, EXTRACT(EPOCH FROM (window_start + (${windowSeconds} * INTERVAL '1 second') - NOW()))::int AS retry_after
+    `;
+    const count = Number(rows[0]?.hit_count ?? 1);
+    const retryAfter = Math.max(1, Number(rows[0]?.retry_after ?? windowSeconds));
+    const allowed = count <= maxRequests;
+    return {
+      allowed,
+      remaining: Math.max(0, maxRequests - count),
+      retryAfterSeconds: allowed ? 0 : retryAfter,
+    };
   }
 }
 
@@ -1270,6 +1469,8 @@ export class InMemoryStore implements DataStore {
   private advisories = new Map<string, DrrmAdvisoryRecord>();
   private vapidKeys: VapidKeyPair | null = null;
   private pushSubscriptions = new Map<string, PushSubscriptionRecord>();
+  private floodCorridors = new Map<string, FloodCorridorRecord>();
+  private rateLimits = new Map<string, { count: number; windowStartMs: number }>();
 
   constructor() {
     const seeds: EvacuationCenterRecord[] = [
@@ -1281,8 +1482,9 @@ export class InMemoryStore implements DataStore {
         latitude: 14.5633,
         longitude: 120.9922,
         contactPerson: 'Manila DRRMO Operations Center',
-        contactNumber: '(02) 8527-5174',
+        contactNumber: '(02) 8568-6909',
         capacityPeople: 3000,
+        currentOccupancy: 0,
         isOpen: true,
         facilities: 'Large Indoor Arena, Medical Staging Area, Relief Distribution Hub',
         isOfficial: true,
@@ -1295,14 +1497,70 @@ export class InMemoryStore implements DataStore {
         latitude: 14.5794,
         longitude: 120.9936,
         contactPerson: 'Manila DRRMO Dispatch',
-        contactNumber: '(02) 8527-5174',
+        contactNumber: '(02) 8568-6909',
         capacityPeople: 1000,
+        currentOccupancy: 0,
         isOpen: true,
         facilities: 'Multi-Purpose Covered Arena, Community Assembly & Relief Staging',
         isOfficial: true,
       },
     ];
     for (const s of seeds) this.shelters.set(s.id, s);
+
+    const nowIso = new Date().toISOString();
+    const corridorSeeds: FloodCorridorRecord[] = [
+      {
+        id: 'manila_espana_dapitan',
+        corridor: 'España Blvd & Dapitan St.',
+        district: 'Sampaloc',
+        nearestShelter: 'Dapitan Sports Complex',
+        status: 'passable',
+        notes: 'All lanes passable to all types of vehicles.',
+        updatedBy: 'Manila DRRMO',
+        updatedAt: nowIso,
+      },
+      {
+        id: 'manila_taft_un_quirino',
+        corridor: 'Taft Ave., UN Ave. & Quirino Ave.',
+        district: 'Ermita / Malate',
+        nearestShelter: 'Rizal Memorial / Paraiso Complex',
+        status: 'passable',
+        notes: 'Roadway clear and passable.',
+        updatedBy: 'Manila DRRMO',
+        updatedAt: nowIso,
+      },
+      {
+        id: 'manila_pedro_gil_paco',
+        corridor: 'Pedro Gil, Quirino & San Andres',
+        district: 'Paco / San Andres',
+        nearestShelter: 'Paco Arena / San Andres Complex',
+        status: 'passable',
+        notes: 'Normal drainage flow.',
+        updatedBy: 'Manila DRRMO',
+        updatedAt: nowIso,
+      },
+      {
+        id: 'manila_rizal_delpan_tondo',
+        corridor: 'Rizal Ave., Delpan & Gagalangin',
+        district: 'Tondo / San Nicolas',
+        nearestShelter: 'Delpan / Patricia Sports Complex',
+        status: 'passable',
+        notes: 'Passable to all vehicles.',
+        updatedBy: 'Manila DRRMO',
+        updatedAt: nowIso,
+      },
+      {
+        id: 'manila_baseco_roxas',
+        corridor: 'Baseco Compound & Roxas Blvd.',
+        district: 'Port Area',
+        nearestShelter: 'Baseco Evacuation Center',
+        status: 'passable',
+        notes: 'Coastal monitoring normal.',
+        updatedBy: 'Manila DRRMO',
+        updatedAt: nowIso,
+      },
+    ];
+    for (const f of corridorSeeds) this.floodCorridors.set(f.id, f);
   }
 
   async ping(): Promise<boolean> {
@@ -1453,6 +1711,30 @@ export class InMemoryStore implements DataStore {
     return null;
   }
 
+  async getHouseholdMembers(householdId: string): Promise<HouseholdMemberInfo[]> {
+    return [...this.users.values()]
+      .filter((u) => u.householdId === householdId && u.role === 'household')
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map((u) => ({
+        id: u.id,
+        fullName: u.fullName,
+        email: u.email,
+        role: u.role,
+        createdAt: u.createdAt,
+      }));
+  }
+
+  async regenerateHouseholdInviteCode(
+    householdId: string,
+    newCode: string,
+  ): Promise<HouseholdRecord | null> {
+    const hh = this.households.get(householdId);
+    if (!hh) return null;
+    hh.inviteCode = newCode.trim().toUpperCase();
+    hh.updatedAt = new Date().toISOString();
+    return hh;
+  }
+
   async getSyncBundle(householdId: string): Promise<SyncBundle | null> {
     const household = this.households.get(householdId);
     if (!household) return null;
@@ -1594,6 +1876,7 @@ export class InMemoryStore implements DataStore {
     }
     const saved: EvacuationCenterRecord = {
       ...shelter,
+      currentOccupancy: Math.max(0, Math.round(shelter.currentOccupancy ?? 0)),
       isOfficial: householdId === null ? Boolean(shelter.isOfficial) : false,
       createdByHouseholdId: householdId,
       updatedAt: new Date().toISOString(),
@@ -1607,6 +1890,7 @@ export class InMemoryStore implements DataStore {
     patch: {
       isOpen?: boolean;
       capacityPeople?: number;
+      currentOccupancy?: number;
       name?: string;
       address?: string;
       city?: string;
@@ -1621,6 +1905,9 @@ export class InMemoryStore implements DataStore {
     if (!existing) return null;
     if (patch.isOpen !== undefined) existing.isOpen = patch.isOpen;
     if (patch.capacityPeople !== undefined) existing.capacityPeople = patch.capacityPeople;
+    if (patch.currentOccupancy !== undefined) {
+      existing.currentOccupancy = Math.max(0, Math.round(patch.currentOccupancy));
+    }
     if (patch.name !== undefined) existing.name = patch.name;
     if (patch.address !== undefined) existing.address = patch.address;
     if (patch.city !== undefined) existing.city = patch.city;
@@ -1821,7 +2108,9 @@ export class InMemoryStore implements DataStore {
           updatedAt: h.updatedAt,
           profile: p,
           primaryMeetingPoint: String(h.plan.primaryMeetingPoint ?? ''),
-          secondaryMeetingPoint: String(h.plan.secondaryMeetingPoint ?? ''),
+          secondaryMeetingPoint: String(
+            h.plan.secondaryEvacuationSite ?? h.plan.secondaryMeetingPoint ?? '',
+          ),
           memberEmails: householdUsers
             .filter((u) => u.householdId === h.id)
             .map((u) => u.email),
@@ -1843,6 +2132,7 @@ export class InMemoryStore implements DataStore {
       recentCheckins: allCheckins.slice(0, 50),
       shelters: allShelters,
       advisories: allAdvisories,
+      floodCorridors: await this.getFloodCorridors(),
     };
   }
 
@@ -1882,11 +2172,82 @@ export class InMemoryStore implements DataStore {
     return this.pushSubscriptions.delete(endpoint);
   }
 
-  async getPushSubscriptions(limit = 200): Promise<PushSubscriptionRecord[]> {
-    const safeLimit = Math.max(1, Math.min(500, Math.round(limit)));
+  async getPushSubscriptions(
+    limit = 200,
+    offset = 0,
+  ): Promise<PushSubscriptionRecord[]> {
+    const safeLimit = Math.max(1, Math.min(1000, Math.round(limit)));
+    const safeOffset = Math.max(0, Math.round(offset));
     return [...this.pushSubscriptions.values()]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, safeLimit);
+      .slice(safeOffset, safeOffset + safeLimit);
+  }
+
+  async getHouseholdAndAdminPushSubscriptions(
+    householdId: string,
+    excludeUserId: string | null,
+  ): Promise<PushSubscriptionRecord[]> {
+    const targetUserIds = new Set<string>();
+    for (const u of this.users.values()) {
+      if (u.role === 'admin') {
+        targetUserIds.add(u.id);
+      } else if (u.householdId === householdId && u.id !== excludeUserId) {
+        targetUserIds.add(u.id);
+      }
+    }
+    return [...this.pushSubscriptions.values()]
+      .filter((s) => s.userId != null && targetUserIds.has(s.userId))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async getFloodCorridors(): Promise<FloodCorridorRecord[]> {
+    return [...this.floodCorridors.values()].sort((a, b) =>
+      a.corridor.localeCompare(b.corridor),
+    );
+  }
+
+  async updateFloodCorridor(
+    id: string,
+    patch: {
+      status?: FloodCorridorStatus;
+      notes?: string;
+      updatedBy?: string;
+    },
+  ): Promise<FloodCorridorRecord | null> {
+    const existing = this.floodCorridors.get(id);
+    if (!existing) return null;
+    if (patch.status !== undefined) existing.status = patch.status;
+    if (patch.notes !== undefined) existing.notes = patch.notes;
+    if (patch.updatedBy !== undefined) existing.updatedBy = patch.updatedBy;
+    existing.updatedAt = new Date().toISOString();
+    return existing;
+  }
+
+  async checkRateLimit(
+    key: string,
+    maxRequests: number,
+    windowMs: number,
+  ): Promise<RateLimitResult> {
+    const now = Date.now();
+    const existing = this.rateLimits.get(key);
+    if (!existing || now - existing.windowStartMs >= windowMs) {
+      this.rateLimits.set(key, { count: 1, windowStartMs: now });
+      return {
+        allowed: 1 <= maxRequests,
+        remaining: Math.max(0, maxRequests - 1),
+        retryAfterSeconds: 0,
+      };
+    }
+    existing.count += 1;
+    const allowed = existing.count <= maxRequests;
+    const retryAfterSeconds = allowed
+      ? 0
+      : Math.max(1, Math.ceil((existing.windowStartMs + windowMs - now) / 1000));
+    return {
+      allowed,
+      remaining: Math.max(0, maxRequests - existing.count),
+      retryAfterSeconds,
+    };
   }
 }
 

@@ -49,6 +49,7 @@ class EvacuationCenter {
   final String contactPerson;
   final String contactNumber;
   final int capacityPeople;
+  final int currentOccupancy;
   final bool isOpen;
   final String facilities;
   final FacilityType facilityType;
@@ -63,8 +64,28 @@ class EvacuationCenter {
     required this.contactPerson,
     required this.contactNumber,
     required this.capacityPeople,
+    this.currentOccupancy = 0,
     this.isOpen = true,
     required this.facilities,
     this.facilityType = FacilityType.evacuationShelter,
   });
+
+  double get occupancyRatio => capacityPeople > 0
+      ? (currentOccupancy / capacityPeople).clamp(0.0, 1.0)
+      : 0.0;
+
+  int get occupancyPercent => (occupancyRatio * 100).round();
+
+  bool get isFull => capacityPeople > 0 && currentOccupancy >= capacityPeople;
+
+  bool get isNearlyFull =>
+      capacityPeople > 0 && occupancyRatio >= 0.8 && !isFull;
+
+  String occupancyStatusLabel(bool isFil) {
+    if (!isOpen) return 'Standby';
+    if (isFull) return isFil ? 'Puno Na' : 'Full';
+    if (isNearlyFull) return isFil ? 'Halos Puno' : 'Nearly Full';
+    if (occupancyRatio >= 0.5) return isFil ? 'Medyo Puno' : 'Filling Up';
+    return isFil ? 'Maluwag' : 'Available';
+  }
 }

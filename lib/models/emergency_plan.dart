@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'emergency_contact.dart';
 
 class FamilyMemberProfile {
   final String id;
@@ -44,6 +45,7 @@ class HouseholdEmergencyPlan {
   final String lpgValveLocation;
   final String waterValveLocation;
   final List<FamilyMemberProfile> members;
+  final List<EmergencyContact> personalContacts;
   final DateTime lastUpdated;
 
   HouseholdEmergencyPlan({
@@ -56,8 +58,38 @@ class HouseholdEmergencyPlan {
     this.lpgValveLocation = 'Under kitchen counter stove',
     this.waterValveLocation = 'Front yard meter box',
     this.members = const [],
+    this.personalContacts = const [],
     DateTime? lastUpdated,
   }) : lastUpdated = lastUpdated ?? DateTime.now();
+
+  HouseholdEmergencyPlan copyWith({
+    String? householdName,
+    String? homeAddress,
+    String? primaryMeetingPoint,
+    String? secondaryEvacuationSite,
+    String? goBagLocation,
+    String? mainBreakerLocation,
+    String? lpgValveLocation,
+    String? waterValveLocation,
+    List<FamilyMemberProfile>? members,
+    List<EmergencyContact>? personalContacts,
+    DateTime? lastUpdated,
+  }) {
+    return HouseholdEmergencyPlan(
+      householdName: householdName ?? this.householdName,
+      homeAddress: homeAddress ?? this.homeAddress,
+      primaryMeetingPoint: primaryMeetingPoint ?? this.primaryMeetingPoint,
+      secondaryEvacuationSite:
+          secondaryEvacuationSite ?? this.secondaryEvacuationSite,
+      goBagLocation: goBagLocation ?? this.goBagLocation,
+      mainBreakerLocation: mainBreakerLocation ?? this.mainBreakerLocation,
+      lpgValveLocation: lpgValveLocation ?? this.lpgValveLocation,
+      waterValveLocation: waterValveLocation ?? this.waterValveLocation,
+      members: members ?? this.members,
+      personalContacts: personalContacts ?? this.personalContacts,
+      lastUpdated: lastUpdated ?? DateTime.now(),
+    );
+  }
 
   Map<String, dynamic> toMap() => {
         'householdName': householdName,
@@ -69,6 +101,7 @@ class HouseholdEmergencyPlan {
         'lpgValveLocation': lpgValveLocation,
         'waterValveLocation': waterValveLocation,
         'members': members.map((m) => m.toMap()).toList(),
+        'personalContacts': personalContacts.map((c) => c.toMap()).toList(),
         'lastUpdated': lastUpdated.toIso8601String(),
       };
 
@@ -78,6 +111,13 @@ class HouseholdEmergencyPlan {
         rawSecondary.isEmpty || rawSecondary.contains('EAC Sports Gymnasium')
             ? 'Rizal Memorial Sports Complex / Local School Shelter'
             : rawSecondary;
+    final rawContacts = map['personalContacts'];
+    final parsedContacts = rawContacts is List
+        ? rawContacts
+            .whereType<Map>()
+            .map((e) => EmergencyContact.fromMap(Map<String, dynamic>.from(e)))
+            .toList()
+        : <EmergencyContact>[];
     return HouseholdEmergencyPlan(
       householdName: map['householdName'] ?? 'My Household',
       homeAddress: map['homeAddress'] ?? '',
@@ -92,9 +132,11 @@ class HouseholdEmergencyPlan {
           map['lpgValveLocation'] ?? 'Under kitchen counter stove',
       waterValveLocation: map['waterValveLocation'] ?? 'Front yard meter box',
       members: (map['members'] as List<dynamic>?)
-              ?.map((e) => FamilyMemberProfile.fromMap(e))
+              ?.whereType<Map>()
+              .map((e) => FamilyMemberProfile.fromMap(Map<String, dynamic>.from(e)))
               .toList() ??
           [],
+      personalContacts: parsedContacts,
       lastUpdated: map['lastUpdated'] != null
           ? DateTime.tryParse(map['lastUpdated'])
           : null,

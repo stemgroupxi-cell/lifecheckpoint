@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../data/default_kit_items.dart';
 import '../models/kit_item.dart';
 import '../providers/kit_provider.dart';
 import '../providers/settings_provider.dart';
@@ -28,16 +29,28 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final missing = kit.missingItems;
 
     final title = expired.isNotEmpty
-        ? 'LifeCheckpoint URGENT: ${expired.length} Expired Supply Item(s)'
+        ? (isFil
+            ? 'LifeCheckpoint AGARAN: ${expired.length} Pasong Gamit sa Go-Bag'
+            : 'LifeCheckpoint URGENT: ${expired.length} Expired Supply Item(s)')
         : soon.isNotEmpty
-            ? 'LifeCheckpoint Alert: ${soon.length} Item(s) Expiring Soon'
-            : 'LifeCheckpoint Kit Status: ${missing.length} Missing Item(s)';
+            ? (isFil
+                ? 'LifeCheckpoint Paalala: ${soon.length} Gamit Malapit Ma-expire'
+                : 'LifeCheckpoint Alert: ${soon.length} Item(s) Expiring Soon')
+            : (isFil
+                ? 'LifeCheckpoint Go-Bag: ${missing.length} Kulang na Gamit'
+                : 'LifeCheckpoint Kit Status: ${missing.length} Missing Item(s)');
 
     final body = expired.isNotEmpty
-        ? 'Replace immediately: ${expired.map((e) => e.name).take(2).join(', ')}'
+        ? (isFil
+            ? 'Palitan agad: ${expired.map((e) => localizedKitItemName(e, true)).take(2).join(', ')}'
+            : 'Replace immediately: ${expired.map((e) => e.name).take(2).join(', ')}')
         : soon.isNotEmpty
-            ? 'Expiring within ${kit.expiryAlertDays} days: ${soon.map((e) => e.name).take(2).join(', ')}'
-            : 'Your kit readiness is ${kit.readinessPercentage.toStringAsFixed(0)}%.';
+            ? (isFil
+                ? 'Mapapaso sa loob ng ${kit.expiryAlertDays} araw: ${soon.map((e) => localizedKitItemName(e, true)).take(2).join(', ')}'
+                : 'Expiring within ${kit.expiryAlertDays} days: ${soon.map((e) => e.name).take(2).join(', ')}')
+            : (isFil
+                ? 'Ang kahandaan ng iyong Go-Bag ay ${kit.readinessPercentage.toStringAsFixed(0)}%.'
+                : 'Your kit readiness is ${kit.readinessPercentage.toStringAsFixed(0)}%.');
 
     final granted = await NotificationHelper.requestPermission();
     setState(() {
@@ -53,8 +66,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               expired.isNotEmpty ? AppTheme.dangerRed : AppTheme.primaryNavy,
           content: Text(
             sent
-                ? 'PWA Notification sent: $title'
-                : 'In-App Alert: $title — $body${!granted ? ' (Browser notifications blocked/unsupported)' : ''}',
+                ? (isFil ? 'Naipadala ang paalala: $title' : 'PWA Notification sent: $title')
+                : (isFil
+                    ? 'Paalala: $title — $body${!granted ? ' (Naka-block o hindi suportado ang browser notification)' : ''}'
+                    : 'In-App Alert: $title — $body${!granted ? ' (Browser notifications blocked/unsupported)' : ''}'),
           ),
           duration: const Duration(seconds: 4),
         ),
@@ -398,7 +413,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    item.name,
+                    localizedKitItemName(
+                      item,
+                      context.read<SettingsProvider>().isFilipino,
+                    ),
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.bold,

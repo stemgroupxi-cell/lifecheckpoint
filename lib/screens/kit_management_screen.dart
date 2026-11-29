@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
+import '../data/default_kit_items.dart';
 import '../models/household_profile.dart';
 import '../models/kit_item.dart';
 import '../providers/kit_provider.dart';
@@ -647,6 +648,8 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
 
     final titleColor = isDark ? Colors.white : AppTheme.darkSlate;
     final subtleText = isDark ? Colors.white70 : AppTheme.mutedSlate;
+    final displayName = localizedKitItemName(item, isFil);
+    final displayNotes = localizedKitItemNotes(item, isFil);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -681,11 +684,11 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                           SnackBar(
                             content: Text(
                               isFil
-                                  ? 'Inalis sa handa ang "${item.name}".'
-                                  : 'Unchecked "${item.name}" (qty set to 0).',
+                                  ? 'Inalis sa handa ang "$displayName".'
+                                  : 'Unchecked "$displayName" (qty set to 0).',
                             ),
                             action: SnackBarAction(
-                              label: 'UNDO',
+                              label: isFil ? 'IBALIK' : 'UNDO',
                               onPressed: () =>
                                   kit.updateQuantity(item.id, prevQty),
                             ),
@@ -702,7 +705,7 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          item.name,
+                          displayName,
                           style: TextStyle(
                             fontSize: 15.5,
                             fontWeight: FontWeight.w700,
@@ -773,8 +776,8 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                           SnackBar(
                             content: Text(
                               isFil
-                                  ? 'Nabura ang "${item.name}".'
-                                  : 'Deleted "${item.name}".',
+                                  ? 'Nabura ang "$displayName".'
+                                  : 'Deleted "$displayName".',
                             ),
                             action: SnackBarAction(
                               label: 'UNDO',
@@ -837,12 +840,12 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
               ],
             ),
 
-            if (item.notes.isNotEmpty) ...[
+            if (displayNotes.isNotEmpty) ...[
               const SizedBox(height: 4),
               Padding(
                 padding: const EdgeInsets.only(left: 50, right: 8),
                 child: Text(
-                  item.notes,
+                  displayNotes,
                   style: TextStyle(
                     fontSize: 12.5,
                     color: subtleText,
@@ -881,8 +884,8 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                                   backgroundColor: AppTheme.safeGreen,
                                   content: Text(
                                     isFil
-                                        ? 'Napalitan ang ${item.name} (+1 taon)!'
-                                        : '${item.name} marked restocked (+1 yr)!',
+                                        ? 'Napalitan ang $displayName (+1 taon)!'
+                                        : '$displayName marked restocked (+1 yr)!',
                                   ),
                                 ),
                               );

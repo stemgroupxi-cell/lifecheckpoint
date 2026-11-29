@@ -81,7 +81,8 @@ CREATE TABLE IF NOT EXISTS evacuation_centers (
   longitude DOUBLE PRECISION NOT NULL,
   contact_person TEXT NOT NULL,
   contact_number TEXT NOT NULL,
-  capacity_people INTEGER NOT NULL DEFAULT 500,
+  capacity_people INTEGER NOT NULL DEFAULT 500 CHECK (capacity_people >= 0),
+  current_occupancy INTEGER NOT NULL DEFAULT 0 CHECK (current_occupancy >= 0),
   is_open BOOLEAN NOT NULL DEFAULT TRUE,
   facilities TEXT NOT NULL DEFAULT '',
   is_official BOOLEAN NOT NULL DEFAULT FALSE,
@@ -149,6 +150,32 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user
+  ON push_subscriptions (user_id);
+
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated
+  ON push_subscriptions (updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS flood_corridors (
+  id TEXT PRIMARY KEY,
+  corridor TEXT NOT NULL,
+  district TEXT NOT NULL,
+  nearest_shelter TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'passable' CHECK (status IN ('passable', 'gutter_deep', 'knee_deep', 'impassable')),
+  notes TEXT NOT NULL DEFAULT '',
+  updated_by TEXT NOT NULL DEFAULT 'Manila DRRMO',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS api_rate_limits (
+  rate_key TEXT PRIMARY KEY,
+  window_start TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  hit_count INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_rate_limits_window
+  ON api_rate_limits (window_start);
+
 -- Enable RLS & revoke direct anon/authenticated PostgREST privileges;
 -- server-side API functions connect securely using SUPABASE_DB_URL.
 ALTER TABLE households ENABLE ROW LEVEL SECURITY;
@@ -161,6 +188,8 @@ ALTER TABLE iso_evaluations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE drrm_advisories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE push_vapid_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE flood_corridors ENABLE ROW LEVEL SECURITY;
+ALTER TABLE api_rate_limits ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON TABLE households FROM anon, authenticated;
 REVOKE ALL ON TABLE users FROM anon, authenticated;
@@ -172,6 +201,8 @@ REVOKE ALL ON TABLE iso_evaluations FROM anon, authenticated;
 REVOKE ALL ON TABLE drrm_advisories FROM anon, authenticated;
 REVOKE ALL ON TABLE push_vapid_keys FROM anon, authenticated;
 REVOKE ALL ON TABLE push_subscriptions FROM anon, authenticated;
+REVOKE ALL ON TABLE flood_corridors FROM anon, authenticated;
+REVOKE ALL ON TABLE api_rate_limits FROM anon, authenticated;
 
 -- Seed Official City of Manila Evacuation Centers
 INSERT INTO evacuation_centers (
@@ -249,5 +280,54 @@ INSERT INTO evacuation_centers (
     14.6260, 120.9735,
     'Manila DRRMO Operations Center', '(02) 8568-6909', 1500, TRUE,
     'Covered Gymnasium, Tondo District Typhoon & Fire Evacuation Center', TRUE
+  )
+ON CONFLICT (id) DO NOTHING;
+
+-- Seed Official City of Manila Flood-Watch Corridors
+INSERT INTO flood_corridors (id, corridor, district, nearest_shelter, status, notes, updated_by) VALUES
+  (
+    'manila_espana_dapitan',
+    'España Blvd & Dapitan St.',
+    'Sampaloc',
+    'Dapitan Sports Complex',
+    'passable',
+    'All lanes passable to all types of vehicles.',
+    'Manila DRRMO'
+  ),
+  (
+    'manila_taft_un_quirino',
+    'Taft Ave., UN Ave. & Quirino Ave.',
+    'Ermita / Malate',
+    'Rizal Memorial / Paraiso Complex',
+    'passable',
+    'Roadway clear and passable.',
+    'Manila DRRMO'
+  ),
+  (
+    'manila_pedro_gil_paco',
+    'Pedro Gil, Quirino & San Andres',
+    'Paco / San Andres',
+    'Paco Arena / San Andres Complex',
+    'passable',
+    'Normal drainage flow.',
+    'Manila DRRMO'
+  ),
+  (
+    'manila_rizal_delpan_tondo',
+    'Rizal Ave., Delpan & Gagalangin',
+    'Tondo / San Nicolas',
+    'Delpan / Patricia Sports Complex',
+    'passable',
+    'Passable to all vehicles.',
+    'Manila DRRMO'
+  ),
+  (
+    'manila_baseco_roxas',
+    'Baseco Compound & Roxas Blvd.',
+    'Port Area',
+    'Baseco Evacuation Center',
+    'passable',
+    'Coastal monitoring normal.',
+    'Manila DRRMO'
   )
 ON CONFLICT (id) DO NOTHING;

@@ -10,42 +10,6 @@ import '../widgets/advisory_banner.dart';
 import '../widgets/responsive_container.dart';
 import 'disaster_guide_screen.dart';
 
-class _ManilaFloodHotspot {
-  final String corridor;
-  final String district;
-  final String nearestShelter;
-
-  const _ManilaFloodHotspot(this.corridor, this.district, this.nearestShelter);
-}
-
-const List<_ManilaFloodHotspot> _manilaFloodHotspots = [
-  _ManilaFloodHotspot(
-    'España Blvd & Dapitan St.',
-    'Sampaloc',
-    'Dapitan Sports Complex',
-  ),
-  _ManilaFloodHotspot(
-    'Taft Ave., UN Ave. & Quirino Ave.',
-    'Ermita / Malate',
-    'Rizal Memorial / Paraiso Complex',
-  ),
-  _ManilaFloodHotspot(
-    'Pedro Gil, Quirino & San Andres',
-    'Paco / San Andres',
-    'Paco Arena / San Andres Complex',
-  ),
-  _ManilaFloodHotspot(
-    'Rizal Ave., Delpan & Gagalangin',
-    'Tondo / San Nicolas',
-    'Delpan / Patricia Sports Complex',
-  ),
-  _ManilaFloodHotspot(
-    'Baseco Compound & Roxas Blvd.',
-    'Port Area',
-    'Baseco Evacuation Center',
-  ),
-];
-
 class EmergencyMonitoringScreen extends StatelessWidget {
   final VoidCallback? onOpenNearbyShelters;
 
@@ -1047,6 +1011,19 @@ class EmergencyMonitoringScreen extends StatelessWidget {
     );
   }
 
+  Color _floodStatusColor(String status) {
+    switch (status) {
+      case 'impassable':
+        return AppTheme.dangerRed;
+      case 'knee_deep':
+        return Colors.deepOrange;
+      case 'gutter_deep':
+        return AppTheme.warningAmber;
+      default:
+        return AppTheme.safeGreen;
+    }
+  }
+
   Widget _buildManilaFloodWatchCard({
     required BuildContext context,
     required MonitoringProvider mon,
@@ -1055,18 +1032,27 @@ class EmergencyMonitoringScreen extends StatelessWidget {
     required Color headingColor,
     required Color subtleText,
   }) {
+    final corridors = mon.floodCorridors;
+    final hasImpassable = mon.hasImpassableCorridor;
+    final floodedCount = corridors.where((c) => c.isFlooded).length;
     final elevated = mon.isFloodRiskElevated;
-    final riskColor = elevated ? AppTheme.warningAmber : AppTheme.safeGreen;
-    final riskBadge = elevated
-        ? (isFil ? 'MAGBANTAY SA BAHA' : 'FLOOD WATCH')
-        : (isFil ? 'MABABA / TUYO' : 'LOW RISK');
+    final riskColor = hasImpassable
+        ? AppTheme.dangerRed
+        : (elevated ? AppTheme.warningAmber : AppTheme.safeGreen);
+    final riskBadge = hasImpassable
+        ? (isFil ? 'MAY HINDI MADAANAN' : 'IMPASSABLE ALERT')
+        : (floodedCount > 0
+            ? (isFil ? '$floodedCount MAY BAHA' : '$floodedCount FLOODED')
+            : (elevated
+                ? (isFil ? 'MAGBANTAY SA BAHA' : 'FLOOD WATCH')
+                : (isFil ? 'MADAANAN LAHAT' : 'ALL PASSABLE')));
 
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
-          initiallyExpanded: elevated,
+          initiallyExpanded: elevated || floodedCount > 0,
           leading: Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
@@ -1109,39 +1095,80 @@ class EmergencyMonitoringScreen extends StatelessWidget {
           ),
           subtitle: Text(
             isFil
-                ? 'Mga madalas bahain sa Maynila at pinakamalapit na evacuation shelter'
-                : 'Known Manila flood corridors & nearest official evacuation centers',
+                ? 'Live status ng mga kalsada sa Maynila (Manila DRRMO) at malapit na shelter'
+                : 'Live Manila corridor passability (Manila DRRMO) & nearest official shelters',
             style: TextStyle(fontSize: 12.5, color: subtleText),
           ),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
           children: [
-            ..._manilaFloodHotspots.map((h) {
+            ...corridors.map((h) {
+              final cColor = _floodStatusColor(h.status);
               return Padding(
-                padding: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.only(bottom: 10),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(
-                      Icons.location_on_outlined,
-                      size: 17,
-                      color: riskColor,
+                      h.status == 'impassable'
+                          ? Icons.block_rounded
+                          : (h.isFlooded
+                              ? Icons.water_rounded
+                              : Icons.check_circle_outline_rounded),
+                      size: 18,
+                      color: cColor,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            '${h.corridor} (${h.district})',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: headingColor,
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${h.corridor} (${h.district})',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: headingColor,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: cColor.withAlpha(isDark ? 45 : 20),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  h.localizedStatusLabel(isFil),
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: cColor,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
+                          if (h.notes.isNotEmpty)
+                            Text(
+                              h.notes,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: subtleText,
+                              ),
+                            ),
                           Text(
-                            '${isFil ? 'Malapit na Shelter' : 'Nearest Shelter'}: ${h.nearestShelter}',
-                            style: TextStyle(fontSize: 12.5, color: subtleText),
+                            '${isFil ? 'Malapit na Shelter' : 'Nearest Shelter'}: ${h.nearestShelter}${h.updatedAt != null ? ' • ${DateFormat('h:mm a').format(h.updatedAt!.toLocal())}' : ''}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: subtleText.withAlpha(200),
+                            ),
                           ),
                         ],
                       ),

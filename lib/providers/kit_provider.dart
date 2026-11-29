@@ -86,9 +86,11 @@ class KitProvider extends ChangeNotifier {
       }
 
       if (_searchQuery.trim().isNotEmpty) {
-        final query = _searchQuery.toLowerCase();
-        final matchesName = item.name.toLowerCase().contains(query);
-        final matchesNotes = item.notes.toLowerCase().contains(query);
+        final query = _searchQuery.trim().toLowerCase();
+        final matchesName = item.name.toLowerCase().contains(query) ||
+            localizedKitItemName(item, true).toLowerCase().contains(query);
+        final matchesNotes = item.notes.toLowerCase().contains(query) ||
+            localizedKitItemNotes(item, true).toLowerCase().contains(query);
         final matchesCategory =
             item.category.displayName.toLowerCase().contains(query);
         if (!matchesName && !matchesNotes && !matchesCategory) {

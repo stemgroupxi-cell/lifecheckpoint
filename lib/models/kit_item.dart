@@ -153,10 +153,14 @@ class KitItem {
     final qty = map['quantity'] ?? 0;
     final target = map['targetQuantity'] ?? 1;
     final packed = map['isPacked'] ?? false;
+    final rawCat = map['category'] is int
+        ? map['category'] as int
+        : (map['category'] is num ? (map['category'] as num).round() : 0);
+    final safeCat = rawCat.clamp(0, KitCategory.values.length - 1).toInt();
     return KitItem(
       id: map['id'] ?? '',
       name: map['name'] ?? '',
-      category: KitCategory.values[map['category'] ?? 0],
+      category: KitCategory.values[safeCat],
       quantity: qty,
       targetQuantity: target,
       unit: map['unit'] ?? 'pcs',

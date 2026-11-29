@@ -291,6 +291,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           ? (existing['capacityPeople'] ?? 500).toString()
           : '800',
     );
+    final occCtrl = TextEditingController(
+      text: isEdit
+          ? (existing['currentOccupancy'] ?? 0).toString()
+          : '0',
+    );
     final facCtrl = TextEditingController(
       text: isEdit
           ? (existing['facilities'] ?? '').toString()
@@ -417,6 +422,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                             keyboardType: TextInputType.number,
                             decoration: const InputDecoration(
                               labelText: 'Capacity (people)',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: occCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Occupancy',
                             ),
                           ),
                         ),
@@ -839,6 +854,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     final contactPerson = contactPersonCtrl.text.trim();
     final phone = phoneCtrl.text.trim();
     final cap = int.tryParse(capCtrl.text.trim()) ?? 500;
+    final occ = (int.tryParse(occCtrl.text.trim()) ?? 0).clamp(0, 100000);
     final lat = double.tryParse(latCtrl.text.trim()) ?? pickedPoint.latitude;
     final lng = double.tryParse(lngCtrl.text.trim()) ?? pickedPoint.longitude;
     final facilities = facCtrl.text.trim();
@@ -850,6 +866,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       contactPersonCtrl.dispose();
       phoneCtrl.dispose();
       capCtrl.dispose();
+      occCtrl.dispose();
       facCtrl.dispose();
       latCtrl.dispose();
       lngCtrl.dispose();
@@ -869,6 +886,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         contactPerson: contactPerson,
         contactNumber: phone,
         capacityPeople: cap,
+        currentOccupancy: occ,
         latitude: lat,
         longitude: lng,
         facilities: facilities,
@@ -891,6 +909,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           'contactPerson': contactPerson,
           'contactNumber': phone,
           'capacityPeople': cap,
+          'currentOccupancy': occ,
           'latitude': lat,
           'longitude': lng,
           'facilities': facilities,
@@ -1076,6 +1095,94 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       monitoring.refreshAdvisoriesOnly();
     } else {
       _showSnack(res.error ?? 'Could not delete advisory.', isError: true);
+    }
+  }
+
+  Future<void> _updateShelterOccupancy(
+    Map<String, dynamic> shelter,
+    int nextOccupancy,
+  ) async {
+    final auth = context.read<AuthProvider>();
+    final id = (shelter['id'] ?? '').toString();
+    final safeOcc = nextOccupancy.clamp(0, 100000);
+    final prevOcc = ((shelter['currentOccupancy'] ?? 0) as num).toInt();
+
+    setState(() {
+      final list = _overview?['shelters'] as List<dynamic>?;
+      if (list != null) {
+        for (final item in list) {
+          if (item is Map && (item['id'] ?? '').toString() == id) {
+            item['currentOccupancy'] = safeOcc;
+          }
+        }
+      }
+    });
+
+    final res = await auth.updateOfficialShelter(
+      id: id,
+      currentOccupancy: safeOcc,
+      adminCode: _activeAdminCode.isNotEmpty ? _activeAdminCode : null,
+    );
+    if (!mounted) return;
+    if (res.ok) {
+      _loadOverview(silent: true);
+    } else {
+      setState(() {
+        final list = _overview?['shelters'] as List<dynamic>?;
+        if (list != null) {
+          for (final item in list) {
+            if (item is Map && (item['id'] ?? '').toString() == id) {
+              item['currentOccupancy'] = prevOcc;
+            }
+          }
+        }
+      });
+      _showSnack(res.error ?? 'Could not update occupancy.', isError: true);
+    }
+  }
+
+  Future<void> _updateFloodCorridor(
+    Map<String, dynamic> corridor,
+    String nextStatus, {
+    String? notes,
+  }) async {
+    final auth = context.read<AuthProvider>();
+    final monitoring = context.read<MonitoringProvider>();
+    final id = (corridor['id'] ?? '').toString();
+    final defaultNote = notes ??
+        switch (nextStatus) {
+          'gutter_deep' => 'Gutter-deep water — passable to all vehicles with caution.',
+          'knee_deep' => 'Knee-deep flood — NOT passable to light vehicles.',
+          'impassable' => 'Severe flooding — IMPASSABLE to all vehicles. Evacuate if needed.',
+          _ => 'All lanes clear and passable to all types of vehicles.',
+        };
+
+    setState(() {
+      final list = _overview?['floodCorridors'] as List<dynamic>?;
+      if (list != null) {
+        for (final item in list) {
+          if (item is Map && (item['id'] ?? '').toString() == id) {
+            item['status'] = nextStatus;
+            item['notes'] = defaultNote;
+          }
+        }
+      }
+    });
+
+    final res = await auth.updateFloodCorridor(
+      id: id,
+      status: nextStatus,
+      notes: defaultNote,
+      adminCode: _activeAdminCode.isNotEmpty ? _activeAdminCode : null,
+    );
+    if (!mounted) return;
+    if (res.ok) {
+      _showSnack('Updated ${corridor['corridor']} to ${nextStatus.replaceAll('_', ' ').toUpperCase()}.');
+      _loadOverview(silent: true);
+      monitoring.refreshFloodCorridors();
+    } else {
+      _showSnack(res.error ?? 'Could not update flood status.', isError: true);
+      _loadOverview(silent: true);
     }
   }
 
@@ -2519,16 +2626,80 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                           ],
                         ),
                         const Divider(height: 18),
+                        Builder(
+                          builder: (_) {
+                            final cap = ((s['capacityPeople'] ?? 0) as num).toInt();
+                            final occ = ((s['currentOccupancy'] ?? 0) as num).toInt();
+                            final ratio = cap > 0 ? (occ / cap).clamp(0.0, 1.0) : 0.0;
+                            final pct = (ratio * 100).round();
+                            final occColor = !isOpen
+                                ? Colors.blueGrey.shade500
+                                : (cap > 0 && occ >= cap
+                                    ? AppTheme.dangerRed
+                                    : (ratio >= 0.8
+                                        ? Colors.deepOrange
+                                        : (ratio >= 0.5
+                                            ? AppTheme.warningAmber
+                                            : AppTheme.safeGreen)));
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Occupancy: $occ / $cap ($pct%) • Hotline: ${s['contactNumber'] ?? '-'}',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: subtleText,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: '-50 evacuees',
+                                      icon: const Icon(Icons.remove_circle_outline, size: 19),
+                                      onPressed: occ <= 0
+                                          ? null
+                                          : () => _updateShelterOccupancy(
+                                                s,
+                                                (occ - 50).clamp(0, 100000),
+                                              ),
+                                    ),
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: '+50 evacuees',
+                                      icon: const Icon(Icons.add_circle_outline, size: 19),
+                                      onPressed: () => _updateShelterOccupancy(
+                                        s,
+                                        occ + 50,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(99),
+                                  child: LinearProgressIndicator(
+                                    value: ratio,
+                                    minHeight: 6,
+                                    backgroundColor: isDark
+                                        ? AppTheme.darkElevated
+                                        : AppTheme.lightBorder,
+                                    color: occColor,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                              ],
+                            );
+                          },
+                        ),
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            Text(
-                              'Capacity: ${s['capacityPeople'] ?? 0} • Hotline: ${s['contactNumber'] ?? '-'}',
-                              style: TextStyle(fontSize: 13, color: subtleText),
-                            ),
-                            const SizedBox(width: 8),
                             OutlinedButton.icon(
                               style: OutlinedButton.styleFrom(
                                 minimumSize: const Size(0, 36),
@@ -2928,6 +3099,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     final advisories = (_overview?['advisories'] as List<dynamic>? ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+    final floodCorridors = (_overview?['floodCorridors'] as List<dynamic>? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
 
     return RefreshIndicator(
       onRefresh: () => _loadOverview(),
@@ -3199,6 +3373,116 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               ),
             ),
             const SizedBox(height: 18),
+            // Live Manila Flood-Watch Corridors Manager
+            if (floodCorridors.isNotEmpty) ...[
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(9),
+                            decoration: BoxDecoration(
+                              color: Colors.teal.withAlpha(isDark ? 45 : 20),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              Icons.water_rounded,
+                              color: isDark
+                                  ? Colors.tealAccent
+                                  : Colors.teal.shade700,
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Manila Flood-Watch Corridors (Live Status)',
+                                  style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: headingColor,
+                                  ),
+                                ),
+                                Text(
+                                  'Tap a road passability level to update residents\' Weather & Alerts tab immediately.',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: subtleText,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 20),
+                      ...floodCorridors.map((fc) {
+                        final curStatus =
+                            (fc['status'] ?? 'passable').toString().toLowerCase();
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${fc['corridor']} (${fc['district']})',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: headingColor,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  ('passable', 'Passable', AppTheme.safeGreen),
+                                  ('gutter_deep', 'Gutter-Deep', AppTheme.warningAmber),
+                                  ('knee_deep', 'Knee-Deep', Colors.deepOrange),
+                                  ('impassable', 'Not Passable', AppTheme.dangerRed),
+                                ].map((opt) {
+                                  final selected = curStatus == opt.$1;
+                                  return ChoiceChip(
+                                    showCheckmark: false,
+                                    visualDensity: VisualDensity.compact,
+                                    label: Text(
+                                      opt.$2,
+                                      style: const TextStyle(fontSize: 11.5),
+                                    ),
+                                    selected: selected,
+                                    selectedColor: opt.$3,
+                                    labelStyle: TextStyle(
+                                      color:
+                                          selected ? Colors.white : headingColor,
+                                      fontWeight: selected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                    onSelected: selected
+                                        ? null
+                                        : (_) =>
+                                            _updateFloodCorridor(fc, opt.$1),
+                                  );
+                                }).toList(),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+            ],
             Text(
               'Published Advisories (${advisories.length})',
               style: TextStyle(

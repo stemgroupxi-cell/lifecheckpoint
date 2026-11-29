@@ -298,6 +298,37 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
         ),
         actions: [
           IconButton(
+            icon: emergency.isRefreshingShelters
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh_rounded),
+            tooltip: isFil
+                ? 'I-update ang Status ng mga Shelter'
+                : 'Refresh Live Shelter Status',
+            onPressed: emergency.isRefreshingShelters
+                ? null
+                : () async {
+                    final ok = await emergency.refreshPublicShelters();
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          ok
+                              ? (isFil
+                                  ? 'Na-update ang live status at occupancy ng mga shelter.'
+                                  : 'Live Manila shelter status & occupancy updated.')
+                              : (isFil
+                                  ? 'Offline mode — ipinapakita ang naka-save na impormasyon.'
+                                  : 'Showing locally saved shelter directory.'),
+                        ),
+                      ),
+                    );
+                  },
+          ),
+          IconButton(
             icon: const Icon(Icons.add_location_alt_outlined),
             tooltip: isFil
                 ? 'I-save ang Barangay / Family Shelter'
@@ -1977,6 +2008,11 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 12, color: subtleText),
             ),
+            if (center.facilityType == FacilityType.evacuationShelter &&
+                center.capacityPeople > 0) ...[
+              const SizedBox(height: 6),
+              _buildOccupancyStrip(center, isDark, isFil, compact: true),
+            ],
             const SizedBox(height: 10),
             Row(
               children: [
@@ -2287,6 +2323,11 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                   color: subtleText.withAlpha(210),
                 ),
               ),
+              if (center.facilityType == FacilityType.evacuationShelter &&
+                  center.capacityPeople > 0) ...[
+                const SizedBox(height: 10),
+                _buildOccupancyStrip(center, isDark, isFil),
+              ],
               const SizedBox(height: 14),
               Row(
                 children: [
@@ -2356,6 +2397,76 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildOccupancyStrip(
+    EvacuationCenter center,
+    bool isDark,
+    bool isFil, {
+    bool compact = false,
+  }) {
+    final ratio = center.occupancyRatio;
+    final Color barColor = !center.isOpen
+        ? Colors.blueGrey.shade500
+        : (center.isFull
+            ? AppTheme.dangerRed
+            : (center.isNearlyFull
+                ? Colors.deepOrange
+                : (ratio >= 0.5 ? AppTheme.warningAmber : AppTheme.safeGreen)));
+    final statusLabel = center.occupancyStatusLabel(isFil);
+    final subtleText = isDark ? Colors.white70 : AppTheme.mutedSlate;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.people_outline_rounded, size: 14, color: barColor),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Text(
+                isFil
+                    ? 'Okupasyon: ${center.currentOccupancy} / ${center.capacityPeople} (${center.occupancyPercent}%)'
+                    : 'Occupancy: ${center.currentOccupancy} / ${center.capacityPeople} (${center.occupancyPercent}%)',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: compact ? 11.5 : 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: subtleText,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: barColor.withAlpha(isDark ? 45 : 22),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                statusLabel,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: barColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(99),
+          child: LinearProgressIndicator(
+            value: ratio,
+            minHeight: compact ? 5 : 6,
+            backgroundColor:
+                isDark ? AppTheme.darkElevated : AppTheme.lightBorder,
+            color: barColor,
+          ),
+        ),
+      ],
     );
   }
 

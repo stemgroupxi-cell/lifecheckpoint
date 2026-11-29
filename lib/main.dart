@@ -83,6 +83,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           lat: emergency.userLat,
           lng: emergency.userLng,
         );
+        emergency.refreshPublicShelters();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             backgroundColor: AppTheme.safeGreen,
@@ -108,8 +109,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           (shelterMap) => auth.enqueueMutation('add_shelter', shelterMap);
       emergency.onShelterDeleted =
           (id) => auth.enqueueMutation('delete_shelter', {'id': id});
+      emergency.publicSheltersFetcher = auth.fetchPublicShelters;
       monitoring.telemetryProxyFetcher = auth.fetchTelemetryProxy;
       monitoring.advisoriesFetcher = auth.fetchPublicAdvisories;
+      monitoring.floodCorridorsFetcher = auth.fetchFloodCorridors;
       monitoring.pushPublicKeyFetcher = auth.fetchPushPublicKey;
       monitoring.pushSubscriber = auth.registerPushSubscription;
       monitoring.pushUnsubscriber = auth.unregisterPushSubscription;
@@ -158,6 +161,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         );
       };
       monitoring.refreshAdvisoriesOnly();
+      monitoring.refreshFloodCorridors();
+      emergency.refreshPublicShelters();
       if (monitoring.liveAlertsEnabled) {
         monitoring.ensureWebPushSubscribed();
       }

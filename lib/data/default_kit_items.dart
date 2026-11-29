@@ -535,3 +535,204 @@ List<KitItem> getDemoSampleKitItems() {
     ),
   ];
 }
+
+const Map<String, ({String nameEn, String nameFil, String notesEn, String notesFil})>
+    _filipinoKitCatalog = {
+  'water_bottles': (
+    nameEn: 'Drinking Water (1 Gallon / person / day for 3 days)',
+    nameFil: 'Inuming Tubig (1 Galon / tao / araw sa loob ng 3 araw)',
+    notesEn: 'Rotate stored water every 6 months.',
+    notesFil: 'Palitan ang nakaimbak na tubig tuwing 6 na buwan.',
+  ),
+  'canned_goods': (
+    nameEn: 'Easy-Open Canned Goods (Tuna, Corned Beef, Sardines)',
+    nameFil: 'De-Latang Madaling Buksan (Tuna, Corned Beef, Sardinas)',
+    notesEn: 'No can opener needed; ready to eat.',
+    notesFil: 'Hindi na kailangan ng abrelata; handang kainin.',
+  ),
+  'energy_biscuits': (
+    nameEn: 'High-Energy Biscuits / Crackers & Granola Bars',
+    nameFil: 'Biskwit / Crackers at Energy Bars',
+    notesEn: 'Long shelf-life and high carbohydrate.',
+    notesFil: 'Matagal masira at nakapagbibigay ng lakas.',
+  ),
+  'water_purification': (
+    nameEn: 'Water Purification Tablets or Drops',
+    nameFil: 'Water Purification Tablets o Patak Panlinis ng Tubig',
+    notesEn: 'For emergency drinking water purification.',
+    notesFil: 'Pampalinis ng inuming tubig sa oras ng sakuna.',
+  ),
+  'first_aid_kit': (
+    nameEn: 'Standard First-Aid Kit (Bandages, Gauze, Medical Tape)',
+    nameFil: 'First-Aid Kit (Benda, Gasa, Medical Tape)',
+    notesEn: 'Check sterile dressing seals regularly.',
+    notesFil: 'Regular na suriin ang selyo ng mga sterile dressing.',
+  ),
+  'antiseptic_solution': (
+    nameEn: 'Povidone-Iodine & 70% Isopropyl Alcohol',
+    nameFil: 'Povidone-Iodine (Betadine) at 70% Alcohol',
+    notesEn: 'Set expiry date once packed to track antiseptic potency.',
+    notesFil: 'Ilagay ang petsa ng expiration upang masubaybayan ang bisa.',
+  ),
+  'paracetamol': (
+    nameEn: 'Paracetamol / Pain Relievers & Fever Meds',
+    nameFil: 'Paracetamol / Gamot sa Lagnat at Pananakit',
+    notesEn: 'Store in airtight waterproof container.',
+    notesFil: 'Itago sa selyadong lalagyan na hindi mababasa.',
+  ),
+  'antidiarrheal': (
+    nameEn: 'Oral Rehydration Salts (ORS) & Loperamide',
+    nameFil: 'Oral Rehydration Salts (ORS) at Gamot sa Pagtatae',
+    notesEn: 'Crucial for water contamination outbreaks.',
+    notesFil: 'Mahalaga laban sa dehydration kapag marumi ang tubig.',
+  ),
+  'maintenance_meds': (
+    nameEn: 'Personal Maintenance Medications (7-day supply)',
+    nameFil: 'Personal na Maintenance na Gamot (7-araw na suplay)',
+    notesEn: 'Blood pressure, asthma inhalers, diabetes insulin.',
+    notesFil: 'Para sa altapresyon, hika (inhaler), diabetes, at iba pa.',
+  ),
+  'flashlight': (
+    nameEn: 'LED Flashlight (Heavy Duty Waterproof)',
+    nameFil: 'LED Flashlight (Matibay at Waterproof)',
+    notesEn: 'Keep with spare alkaline batteries.',
+    notesFil: 'Isama ang reserbang baterya.',
+  ),
+  'spare_batteries': (
+    nameEn: 'Spare AA & AAA Batteries',
+    nameFil: 'Reserbang AA at AAA na Baterya',
+    notesEn: 'Check for battery leakage twice a year.',
+    notesFil: 'Suriin dalawang beses sa isang taon kung may tagas.',
+  ),
+  'emergency_whistle': (
+    nameEn: 'Emergency Whistle (High Decibel)',
+    nameFil: 'Emergency Whistle (Malakas na Pito)',
+    notesEn: 'For signaling rescuers if trapped.',
+    notesFil: 'Pang-senyas sa rescuers kapag na-trap.',
+  ),
+  'portable_radio': (
+    nameEn: 'Battery-Operated or Hand-Crank AM/FM Radio',
+    nameFil: 'De-Baterya o Hand-Crank na AM/FM Radio',
+    notesEn: 'Crucial when cellular towers are down.',
+    notesFil: 'Mahalaga para sa balita kapag walang signal o kuryente.',
+  ),
+  'power_bank': (
+    nameEn: 'High Capacity Power Bank (20,000mAh) + Cables',
+    nameFil: 'Malaking Power Bank (20,000mAh) at mga Cable',
+    notesEn: 'Keep charged at 100% capacity.',
+    notesFil: 'Panatilihing 100% naka-charge.',
+  ),
+  'multi_tool': (
+    nameEn: 'Multi-Tool Knife / Swiss Army Knife',
+    nameFil: 'Multi-Tool / Swiss Army Knife',
+    notesEn: 'Includes blade, scissors, pliers, can opener.',
+    notesFil: 'May kutsilyo, gunting, plais, at abrelata.',
+  ),
+  'waterproof_docs': (
+    nameEn: 'Waterproof Pouch for IDs, Birth Certificates, Passports',
+    nameFil: 'Waterproof Pouch para sa ID, Birth Certificate at Pasaporte',
+    notesEn: 'Include photocopies and a backup USB drive.',
+    notesFil: 'Maglagay ng photocopy at backup USB drive.',
+  ),
+  'emergency_cash': (
+    nameEn: 'Emergency Cash in Small Bills & Coins (₱1,000 - ₱3,000)',
+    nameFil: 'Emergency Cash sa Barya at Maliit na Papel (₱1,000 - ₱3,000)',
+    notesEn: 'ATMs and digital e-wallets will not work during blackouts.',
+    notesFil: 'Hindi gagana ang ATM at e-wallet kapag brownout o walang signal.',
+  ),
+  'n95_masks': (
+    nameEn: 'N95 / KN95 Face Masks (Ashfall & Smoke Protection)',
+    nameFil: 'N95 / KN95 Face Masks (Proteksyon sa Abo at Usok)',
+    notesEn: 'Essential during volcanic ash or fire smoke.',
+    notesFil: 'Mahalaga kapag may ashfall ng bulkan o makapal na usok.',
+  ),
+  'wet_wipes': (
+    nameEn: 'Antibacterial Wet Wipes & Toilet Paper',
+    nameFil: 'Antibacterial Wet Wipes at Tissue',
+    notesEn: 'For waterless personal sanitation.',
+    notesFil: 'Para sa kalinisan kapag walang tubig.',
+  ),
+  'garbage_bags': (
+    nameEn: 'Heavy Duty Trash Bags & Ziplocs',
+    nameFil: 'Makapal na Trash Bag at Ziploc',
+    notesEn: 'Can also be used as makeshift poncho or water barrier.',
+    notesFil: 'Magagamit ding kapote o pang-selyo laban sa baha.',
+  ),
+  'thermal_blanket': (
+    nameEn: 'Emergency Foil Thermal Blanket (Space Blanket)',
+    nameFil: 'Emergency Foil Thermal Blanket (Kumot Panlamig)',
+    notesEn: 'Retains body heat in wet conditions.',
+    notesFil: 'Pinapanatili ang init ng katawan sa malamig o basang panahon.',
+  ),
+  'extra_clothes': (
+    nameEn: 'Spare Clothes in Waterproof Bag & Raincoats',
+    nameFil: 'Reserbang Damit sa Waterproof Bag at Kapote',
+    notesEn: 'Quick-dry shirts, underwear, socks.',
+    notesFil: 'Mabilis matuyong damit, panloob, at medyas.',
+  ),
+  'rec_infant_kit': (
+    nameEn: 'Infant Formula, Feeding Bottles & Diapers (3-day supply)',
+    nameFil: 'Gatas ng Sanggol, Bote at Diaper (3-araw na suplay)',
+    notesEn: '',
+    notesFil: 'Rekomendado para sa sanggol sa sambahayan.',
+  ),
+  'rec_senior_kit': (
+    nameEn: 'Senior Care Pack (Extra Eyeglasses, Hearing Batteries, Cane)',
+    nameFil: 'Gamit ng Senior (Reserbang Salamin, Baterya ng Hearing Aid, Tungkod)',
+    notesEn: '',
+    notesFil: 'Rekomendado para sa senior citizen sa sambahayan.',
+  ),
+  'rec_pet_kit': (
+    nameEn: 'Pet Food, Collapsible Bowl & Spare Leash/Carrier',
+    nameFil: 'Pagkain ng Alaga, Lalagyan at Reserbang Tali/Carrier',
+    notesEn: '',
+    notesFil: 'Rekomendado para sa alagang hayop ng pamilya.',
+  ),
+  'rec_flood_boots': (
+    nameEn: 'Waterproof Rain Boots & Heavy-Duty Dry Bag',
+    nameFil: 'Bota Pang-Baha at Matibay na Dry Bag',
+    notesEn:
+        'Recommended for flood-prone Manila barangays (leptospirosis protection).',
+    notesFil:
+        'Rekomendado para sa bahain na barangay sa Maynila (iwas leptospirosis).',
+  ),
+  'rec_quake_gloves': (
+    nameEn: 'Sturdy Closed-Toe Shoes & Heavy Work Gloves',
+    nameFil: 'Matibay na Sapatos at Makapal na Guwantes',
+    notesEn: 'Recommended for safe evacuation over shattered glass/debris.',
+    notesFil: 'Rekomendado para sa ligtas na paglikas sa bubog at guho.',
+  ),
+  'rec_chronic_meds': (
+    nameEn: 'Emergency Prescription Copies & Cold-Pack Pouch',
+    nameFil: 'Kopya ng Reseta ng Doktor at Cold-Pack Pouch',
+    notesEn: 'Recommended for household members with chronic conditions.',
+    notesFil: 'Rekomendado para sa miyembrong may regular na medikasyon.',
+  ),
+};
+
+/// Returns the Filipino name for standard starter items when [isFil] is true,
+/// while preserving any custom user-edited names untouched.
+String localizedKitItemName(KitItem item, bool isFil) {
+  if (!isFil) return item.name;
+  final entry = _filipinoKitCatalog[item.id];
+  if (entry != null && item.name.trim() == entry.nameEn) {
+    return entry.nameFil;
+  }
+  return item.name;
+}
+
+/// Returns Filipino notes for standard starter items when [isFil] is true,
+/// while preserving any custom user-edited notes untouched.
+String localizedKitItemNotes(KitItem item, bool isFil) {
+  if (!isFil) return item.notes;
+  final entry = _filipinoKitCatalog[item.id];
+  if (entry != null) {
+    if (entry.notesEn.isNotEmpty && item.notes.trim() == entry.notesEn) {
+      return entry.notesFil;
+    }
+    if (entry.notesEn.isEmpty && item.notes.startsWith('Recommended for')) {
+      return entry.notesFil;
+    }
+  }
+  return item.notes;
+}

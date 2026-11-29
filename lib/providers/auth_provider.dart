@@ -603,6 +603,7 @@ class AuthProvider extends ChangeNotifier {
     required String id,
     bool? isOpen,
     int? capacityPeople,
+    int? currentOccupancy,
     String? name,
     String? address,
     String? city,
@@ -623,6 +624,7 @@ class AuthProvider extends ChangeNotifier {
       body: {
         if (isOpen != null) 'isOpen': isOpen,
         if (capacityPeople != null) 'capacityPeople': capacityPeople,
+        if (currentOccupancy != null) 'currentOccupancy': currentOccupancy,
         if (name != null) 'name': name,
         if (address != null) 'address': address,
         if (city != null) 'city': city,
@@ -685,6 +687,138 @@ class AuthProvider extends ChangeNotifier {
           .toList();
     }
     return [];
+  }
+
+  Future<List<Map<String, dynamic>>> fetchPublicShelters() async {
+    if (!hasCloudEndpoint) return [];
+    final res = await _api.request('GET', '/shelters', token: _token);
+    if (res.ok && res.data?['shelters'] is List) {
+      return (res.data!['shelters'] as List<dynamic>)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return [];
+  }
+
+  Future<List<Map<String, dynamic>>> fetchFloodCorridors() async {
+    if (!hasCloudEndpoint) return [];
+    final res = await _api.request('GET', '/flood-status');
+    if (res.ok && res.data?['corridors'] is List) {
+      return (res.data!['corridors'] as List<dynamic>)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return [];
+  }
+
+  Future<({bool ok, Map<String, dynamic>? corridor, String? error})>
+      updateFloodCorridor({
+    required String id,
+    required String status,
+    String? notes,
+    String? adminCode,
+  }) async {
+    final res = await _api.request(
+      'PATCH',
+      '/admin/flood-status/${Uri.encodeComponent(id)}',
+      token: _token,
+      headers: adminCode != null && adminCode.trim().isNotEmpty
+          ? {'x-admin-code': adminCode.trim()}
+          : null,
+      body: {
+        'status': status,
+        if (notes != null) 'notes': notes.trim(),
+      },
+    );
+    if (res.ok && res.data?['corridor'] is Map) {
+      return (
+        ok: true,
+        corridor: Map<String, dynamic>.from(res.data!['corridor']),
+        error: null,
+      );
+    }
+    return (
+      ok: false,
+      corridor: null,
+      error: res.error ?? 'Could not update flood corridor status.',
+    );
+  }
+
+  Future<({bool ok, List<Map<String, dynamic>> members, String? error})>
+      fetchHouseholdMembers() async {
+    if (!isAuthenticated) {
+      return (ok: false, members: <Map<String, dynamic>>[], error: 'Not signed in.');
+    }
+    final res = await _api.request('GET', '/households/members', token: _token);
+    if (res.ok && res.data?['members'] is List) {
+      final list = (res.data!['members'] as List<dynamic>)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      final hh = res.data?['household'];
+      if (hh is Map && hh['inviteCode'] != null) {
+        _inviteCode = hh['inviteCode'].toString();
+        await _persistSession();
+        notifyListeners();
+      }
+      return (ok: true, members: list, error: null);
+    }
+    return (
+      ok: false,
+      members: <Map<String, dynamic>>[],
+      error: res.error ?? 'Could not load household members.',
+    );
+  }
+
+  Future<({bool ok, String? inviteCode, String? error})>
+      regenerateInviteCode() async {
+    if (!isAuthenticated) {
+      return (ok: false, inviteCode: null, error: 'Sign in first.');
+    }
+    final res = await _api.request(
+      'POST',
+      '/households/invite-code/regenerate',
+      token: _token,
+    );
+    if (res.ok && res.data?['inviteCode'] != null) {
+      final nextCode = res.data!['inviteCode'].toString();
+      _inviteCode = nextCode;
+      await _persistSession();
+      notifyListeners();
+      return (ok: true, inviteCode: nextCode, error: null);
+    }
+    return (
+      ok: false,
+      inviteCode: null,
+      error: res.error ?? 'Could not rotate invite code.',
+    );
+  }
+
+  Future<({bool ok, String? error})> leaveHousehold() async {
+    if (!isAuthenticated) {
+      return (ok: false, error: 'Sign in first.');
+    }
+    final res = await _api.request(
+      'POST',
+      '/households/leave',
+      token: _token,
+    );
+    if (!res.ok || res.data == null) {
+      return (ok: false, error: res.error ?? 'Could not leave household.');
+    }
+    _token = res.data!['token']?.toString() ?? _token;
+    final hh = res.data!['household'] as Map<String, dynamic>?;
+    if (hh != null) {
+      _householdId = hh['id']?.toString();
+      _householdName = hh['name']?.toString();
+      _inviteCode = hh['inviteCode']?.toString();
+    }
+    await _clearAccountMutations();
+    await _persistSession();
+    await syncNow(pushLocalKitFirst: true, replaceLocalFromCloud: false);
+    return (ok: true, error: null);
   }
 
   Future<({bool ok, Map<String, dynamic>? advisory, String? error})>

@@ -91,12 +91,20 @@ export async function ensureSchema(): Promise<SqlClient> {
           SELECT
             to_regclass('public.drrm_advisories') AS ready,
             to_regclass('public.push_subscriptions') AS has_push_tables,
+            to_regclass('public.flood_corridors') AS has_flood_corridors,
+            to_regclass('public.api_rate_limits') AS has_rate_limits,
             EXISTS (
               SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public'
                 AND table_name = 'users'
                 AND column_name = 'token_version'
-            ) AS has_auth_hardening_cols
+            ) AS has_auth_hardening_cols,
+            EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'evacuation_centers'
+                AND column_name = 'current_occupancy'
+            ) AS has_occupancy_col
         `;
         if (!check[0]?.ready) {
           await runBootstrap(sql);
@@ -111,8 +119,23 @@ export async function ensureSchema(): Promise<SqlClient> {
                 ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1
             `;
           }
+          if (!check[0]?.has_occupancy_col) {
+            await sql`
+              ALTER TABLE evacuation_centers
+                ADD COLUMN IF NOT EXISTS current_occupancy INTEGER NOT NULL DEFAULT 0 CHECK (current_occupancy >= 0)
+            `;
+          }
           if (!check[0]?.has_push_tables) {
             await ensurePushTables(sql);
+          } else {
+            await sql`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (user_id)`.catch(() => {});
+            await sql`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC)`.catch(() => {});
+          }
+          if (!check[0]?.has_flood_corridors) {
+            await ensureFloodCorridorsTable(sql);
+          }
+          if (!check[0]?.has_rate_limits) {
+            await ensureRateLimitsTable(sql);
           }
         }
         schemaVerified = true;
@@ -153,8 +176,49 @@ async function ensurePushTables(sql: SqlClient): Promise<void> {
 
   await sql`ALTER TABLE push_vapid_keys ENABLE ROW LEVEL SECURITY`;
   await sql`ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (user_id)`.catch(() => {});
+  await sql`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC)`.catch(() => {});
   await sql`REVOKE ALL ON TABLE push_vapid_keys FROM anon, authenticated`.catch(() => {});
   await sql`REVOKE ALL ON TABLE push_subscriptions FROM anon, authenticated`.catch(() => {});
+}
+
+async function ensureFloodCorridorsTable(sql: SqlClient): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS flood_corridors (
+      id TEXT PRIMARY KEY,
+      corridor TEXT NOT NULL,
+      district TEXT NOT NULL,
+      nearest_shelter TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'passable' CHECK (status IN ('passable', 'gutter_deep', 'knee_deep', 'impassable')),
+      notes TEXT NOT NULL DEFAULT '',
+      updated_by TEXT NOT NULL DEFAULT 'Manila DRRMO',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`ALTER TABLE flood_corridors ENABLE ROW LEVEL SECURITY`;
+  await sql`REVOKE ALL ON TABLE flood_corridors FROM anon, authenticated`.catch(() => {});
+  await sql`
+    INSERT INTO flood_corridors (id, corridor, district, nearest_shelter, status, notes, updated_by) VALUES
+      ('manila_espana_dapitan', 'España Blvd & Dapitan St.', 'Sampaloc', 'Dapitan Sports Complex', 'passable', 'All lanes passable to all types of vehicles.', 'Manila DRRMO'),
+      ('manila_taft_un_quirino', 'Taft Ave., UN Ave. & Quirino Ave.', 'Ermita / Malate', 'Rizal Memorial / Paraiso Complex', 'passable', 'Roadway clear and passable.', 'Manila DRRMO'),
+      ('manila_pedro_gil_paco', 'Pedro Gil, Quirino & San Andres', 'Paco / San Andres', 'Paco Arena / San Andres Complex', 'passable', 'Normal drainage flow.', 'Manila DRRMO'),
+      ('manila_rizal_delpan_tondo', 'Rizal Ave., Delpan & Gagalangin', 'Tondo / San Nicolas', 'Delpan / Patricia Sports Complex', 'passable', 'Passable to all vehicles.', 'Manila DRRMO'),
+      ('manila_baseco_roxas', 'Baseco Compound & Roxas Blvd.', 'Port Area', 'Baseco Evacuation Center', 'passable', 'Coastal monitoring normal.', 'Manila DRRMO')
+    ON CONFLICT (id) DO NOTHING
+  `;
+}
+
+async function ensureRateLimitsTable(sql: SqlClient): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS api_rate_limits (
+      rate_key TEXT PRIMARY KEY,
+      window_start TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      hit_count INTEGER NOT NULL DEFAULT 1
+    )
+  `;
+  await sql`CREATE INDEX IF NOT EXISTS idx_api_rate_limits_window ON api_rate_limits (window_start)`.catch(() => {});
+  await sql`ALTER TABLE api_rate_limits ENABLE ROW LEVEL SECURITY`;
+  await sql`REVOKE ALL ON TABLE api_rate_limits FROM anon, authenticated`.catch(() => {});
 }
 
 async function runBootstrap(sql: SqlClient): Promise<void> {
@@ -249,13 +313,19 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
       longitude DOUBLE PRECISION NOT NULL,
       contact_person TEXT NOT NULL,
       contact_number TEXT NOT NULL,
-      capacity_people INTEGER NOT NULL DEFAULT 500,
+      capacity_people INTEGER NOT NULL DEFAULT 500 CHECK (capacity_people >= 0),
+      current_occupancy INTEGER NOT NULL DEFAULT 0 CHECK (current_occupancy >= 0),
       is_open BOOLEAN NOT NULL DEFAULT TRUE,
       facilities TEXT NOT NULL DEFAULT '',
       is_official BOOLEAN NOT NULL DEFAULT FALSE,
       created_by_household_id UUID REFERENCES households(id) ON DELETE SET NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `;
+
+  await sql`
+    ALTER TABLE evacuation_centers
+      ADD COLUMN IF NOT EXISTS current_occupancy INTEGER NOT NULL DEFAULT 0 CHECK (current_occupancy >= 0)
   `;
 
   await sql`
@@ -300,6 +370,8 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
   `;
 
   await ensurePushTables(sql);
+  await ensureFloodCorridorsTable(sql);
+  await ensureRateLimitsTable(sql);
 
   await sql`
     INSERT INTO evacuation_centers (

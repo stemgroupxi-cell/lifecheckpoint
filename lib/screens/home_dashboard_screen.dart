@@ -249,6 +249,7 @@ class HomeDashboardScreen extends StatelessWidget {
                   lat: emergency.userLat,
                   lng: emergency.userLng,
                 );
+                await emergency.refreshPublicShelters();
                 if (auth.isAuthenticated) {
                   await auth.syncNow();
                 }
@@ -332,6 +333,7 @@ class HomeDashboardScreen extends StatelessWidget {
                                   lat: emergency.userLat,
                                   lng: emergency.userLng,
                                 );
+                                await emergency.refreshPublicShelters();
                                 if (auth.isAuthenticated) {
                                   await auth.syncNow();
                                 }
@@ -1630,7 +1632,7 @@ class HomeDashboardScreen extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          '${distKm!.toStringAsFixed(1)} km $bearing • ${nearest.address}',
+                          '${distKm!.toStringAsFixed(1)} km $bearing • ${nearest.occupancyStatusLabel(isFil)}${nearest.capacityPeople > 0 ? ' (${nearest.currentOccupancy}/${nearest.capacityPeople})' : ''} • ${nearest.address}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 12, color: subtleText),

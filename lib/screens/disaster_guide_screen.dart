@@ -21,14 +21,12 @@ class DisasterGuideScreen extends StatefulWidget {
 class _DisasterGuideScreenState extends State<DisasterGuideScreen> {
   static const String _checksStorageKey = 'lifecheckpoint_guide_checks_v1';
 
-  late final List<DisasterGuide> _guides;
   int _selectedGuideIndex = 0;
   Set<String> _checkedKeys = {};
 
   @override
   void initState() {
     super.initState();
-    _guides = getDefaultDisasterGuides();
     _loadCheckedSteps();
   }
 
@@ -92,10 +90,12 @@ class _DisasterGuideScreenState extends State<DisasterGuideScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final activeGuide = _guides[_selectedGuideIndex];
     final settings = context.watch<SettingsProvider>();
     final isDark = settings.isDarkMode;
     final isFil = settings.isFilipino;
+    final guides = getDefaultDisasterGuides(isFil: isFil);
+    final safeIdx = _selectedGuideIndex.clamp(0, guides.length - 1);
+    final activeGuide = guides[safeIdx];
     final s = AppStrings(isFil);
 
     final subTextColor = isDark ? Colors.grey.shade300 : Colors.grey.shade700;
@@ -114,9 +114,9 @@ class _DisasterGuideScreenState extends State<DisasterGuideScreen> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
-              children: List.generate(_guides.length, (index) {
-                final guide = _guides[index];
-                final isSelected = index == _selectedGuideIndex;
+              children: List.generate(guides.length, (index) {
+                final guide = guides[index];
+                final isSelected = index == safeIdx;
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
@@ -134,7 +134,7 @@ class _DisasterGuideScreenState extends State<DisasterGuideScreen> {
                               : Theme.of(context).colorScheme.primary,
                         ),
                         const SizedBox(width: 6),
-                        Text(guide.type.shortName),
+                        Text(guide.type.localizedShortName(isFil)),
                       ],
                     ),
                     selected: isSelected,
@@ -189,7 +189,7 @@ class _DisasterGuideScreenState extends State<DisasterGuideScreen> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              activeGuide.type.title,
+                              activeGuide.type.localizedTitle(isFil),
                               style: const TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.bold,
@@ -228,7 +228,7 @@ class _DisasterGuideScreenState extends State<DisasterGuideScreen> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                activeGuide.type.quickTip,
+                                activeGuide.type.localizedQuickTip(isFil),
                                 style: const TextStyle(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w600,

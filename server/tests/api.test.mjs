@@ -881,3 +881,298 @@ test('W3C Web Push VAPID keypair, SSRF rejection, RFC 8291 aes128gcm round-trip,
   assert.equal(unsub.status, 200);
   assert.equal((await store.getPushSubscriptions()).length, 0);
 });
+
+test('API rate limiting enforces 429 with Retry-After on login and evaluations', async () => {
+  const store = new InMemoryStore();
+  const ipHeaders = { 'x-forwarded-for': '203.177.10.5' };
+
+  // 1. Evaluations limited to 10/hr per IP
+  for (let i = 0; i < 10; i++) {
+    const res = await callApi(store, '/evaluations', {
+      method: 'POST',
+      headers: ipHeaders,
+      body: {
+        functionalityScore: 4,
+        usabilityScore: 4,
+        reliabilityScore: 4,
+        effectivenessScore: 4,
+      },
+    });
+    assert.equal(res.status, 201);
+  }
+  const blockedEval = await callApi(store, '/evaluations', {
+    method: 'POST',
+    headers: ipHeaders,
+    body: {
+      functionalityScore: 4,
+      usabilityScore: 4,
+      reliabilityScore: 4,
+      effectivenessScore: 4,
+    },
+  });
+  assert.equal(blockedEval.status, 429);
+  assert.ok(Number(blockedEval.headers.get('retry-after')) >= 1);
+
+  // 2. Login brute-force protection triggers 429 after 15 failed attempts for same IP+email
+  for (let i = 0; i < 15; i++) {
+    const res = await callApi(store, '/auth/login', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '203.177.10.9' },
+      body: { email: 'victim@manila.ph', password: 'wrongpassword' },
+    });
+    assert.equal(res.status, 401);
+  }
+  const lockedLogin = await callApi(store, '/auth/login', {
+    method: 'POST',
+    headers: { 'x-forwarded-for': '203.177.10.9' },
+    body: { email: 'victim@manila.ph', password: 'wrongpassword' },
+  });
+  assert.equal(lockedLogin.status, 429);
+  assert.ok(Number(lockedLogin.headers.get('retry-after')) >= 1);
+});
+
+test('Family SOS check-in triggers Web Push to household relatives & DRRM admins (excluding sender)', async () => {
+  const store = new InMemoryStore();
+
+  const makeKeys = () => {
+    const ecdh = createECDH('prime256v1');
+    ecdh.generateKeys();
+    const p256dh = ecdh
+      .getPublicKey()
+      .toString('base64')
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    const auth = randomBytes(16)
+      .toString('base64')
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    return { p256dh, auth };
+  };
+
+  const member1 = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'ana@manila.ph',
+      password: 'password123',
+      fullName: 'Ana Reyes',
+      householdName: 'Reyes Family',
+    },
+  });
+  const member2 = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'ben@manila.ph',
+      password: 'password123',
+      fullName: 'Ben Reyes',
+      inviteCode: member1.json.household.inviteCode,
+    },
+  });
+  const admin = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'drrm.ops@manila.ph',
+      password: 'password123',
+      fullName: 'Manila DRRM Ops',
+      adminCode: 'DRRM-TEST-ADMIN',
+    },
+  });
+
+  // Subscribe sender, household relative, and admin
+  await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    token: member1.json.token,
+    body: { endpoint: 'https://fcm.googleapis.com/fcm/send/ana-self', keys: makeKeys() },
+  });
+  await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    token: member2.json.token,
+    body: { endpoint: 'https://fcm.googleapis.com/fcm/send/ben-relative', keys: makeKeys() },
+  });
+  await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    token: admin.json.token,
+    body: { endpoint: 'https://fcm.googleapis.com/fcm/send/drrm-admin', keys: makeKeys() },
+  });
+
+  // SAFE check-in does NOT trigger SOS push
+  const safeDispatched = [];
+  const safeRes = await callApi(store, '/checkins', {
+    method: 'POST',
+    token: member1.json.token,
+    body: { status: 'SAFE', note: 'Safe at home' },
+    sendWebPush: async (sub, payload) => {
+      safeDispatched.push({ endpoint: sub.endpoint, payload });
+      return { ok: true, status: 201, expired: false };
+    },
+  });
+  assert.equal(safeRes.status, 201);
+  assert.equal(safeRes.json.pushSent, 0);
+  assert.equal(safeDispatched.length, 0);
+
+  // NEED ASSISTANCE check-in pushes to relative + admin, NOT sender
+  const sosDispatched = [];
+  const sosRes = await callApi(store, '/checkins', {
+    method: 'POST',
+    token: member1.json.token,
+    body: {
+      status: 'NEED ASSISTANCE',
+      note: 'Waist-deep flood on ground floor',
+      latitude: 14.5794,
+      longitude: 120.9936,
+    },
+    sendWebPush: async (sub, payload) => {
+      sosDispatched.push({ endpoint: sub.endpoint, payload });
+      return { ok: true, status: 201, expired: false };
+    },
+  });
+  assert.equal(sosRes.status, 201);
+  assert.equal(sosRes.json.pushSent, 2);
+  const endpoints = sosDispatched.map((d) => d.endpoint).sort();
+  assert.deepEqual(endpoints, [
+    'https://fcm.googleapis.com/fcm/send/ben-relative',
+    'https://fcm.googleapis.com/fcm/send/drrm-admin',
+  ]);
+  assert.ok(sosDispatched[0].payload.title.includes('FAMILY SOS'));
+  assert.ok(sosDispatched[0].payload.body.includes('14.5794'));
+});
+
+test('Paginated Web Push advisory fanout delivers to > 250 subscribers without dropping any', async () => {
+  const store = new InMemoryStore();
+  const ecdh = createECDH('prime256v1');
+  ecdh.generateKeys();
+  const p256dh = ecdh
+    .getPublicKey()
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  const auth = randomBytes(16)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+
+  for (let i = 0; i < 265; i++) {
+    await store.upsertPushSubscription({
+      endpoint: `https://fcm.googleapis.com/fcm/send/device-${i}`,
+      p256dh,
+      auth,
+      userId: null,
+    });
+  }
+
+  const seen = new Set();
+  const res = await callApi(store, '/admin/advisories', {
+    method: 'POST',
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+    body: {
+      title: 'City-wide Typhoon Signal #3',
+      message: 'Move to nearest evacuation shelter immediately.',
+      severity: 'critical',
+      area: 'City of Manila',
+    },
+    sendWebPush: async (sub) => {
+      seen.add(sub.endpoint);
+      return { ok: true, status: 201, expired: false };
+    },
+  });
+  assert.equal(res.status, 201);
+  assert.equal(res.json.pushSent, 265);
+  assert.equal(seen.size, 265);
+});
+
+test('Shelter live occupancy, dynamic Manila flood corridors, and household member management', async () => {
+  const store = new InMemoryStore();
+
+  // 1. Public flood corridors & shelter occupancy
+  const floodGet = await callApi(store, '/flood-status');
+  assert.equal(floodGet.status, 200);
+  assert.equal(floodGet.json.corridors.length, 5);
+  assert.equal(floodGet.json.corridors[0].status, 'passable');
+
+  const floodPatch = await callApi(store, '/admin/flood-status/manila_espana_dapitan', {
+    method: 'PATCH',
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+    body: { status: 'knee_deep', notes: 'Not passable to light vehicles' },
+  });
+  assert.equal(floodPatch.status, 200);
+  assert.equal(floodPatch.json.corridor.status, 'knee_deep');
+  assert.equal(floodPatch.json.corridor.notes, 'Not passable to light vehicles');
+
+  const shelterOcc = await callApi(store, '/shelters/manila_rizal_memorial', {
+    method: 'PATCH',
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+    body: { currentOccupancy: 2450 },
+  });
+  assert.equal(shelterOcc.status, 200);
+  assert.equal(shelterOcc.json.shelter.currentOccupancy, 2450);
+
+  // Guest GET /shelters sees updated live occupancy
+  const publicShelters = await callApi(store, '/shelters');
+  assert.equal(publicShelters.status, 200);
+  const rizal = publicShelters.json.shelters.find((s) => s.id === 'manila_rizal_memorial');
+  assert.equal(rizal.currentOccupancy, 2450);
+
+  // 2. Household member list, invite code rotation, and leaving multi-member household
+  const u1 = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'p1@manila.ph',
+      password: 'password123',
+      fullName: 'Pedro Santos',
+      householdName: 'Santos Household',
+    },
+  });
+  const oldCode = u1.json.household.inviteCode;
+
+  // Solo member cannot leave
+  const soloLeave = await callApi(store, '/households/leave', {
+    method: 'POST',
+    token: u1.json.token,
+  });
+  assert.equal(soloLeave.status, 400);
+
+  // Member 2 joins
+  const u2 = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'p2@manila.ph',
+      password: 'password123',
+      fullName: 'Clara Santos',
+      inviteCode: oldCode,
+    },
+  });
+  assert.equal(u2.status, 201);
+
+  const membersRes = await callApi(store, '/households/members', {
+    token: u1.json.token,
+  });
+  assert.equal(membersRes.status, 200);
+  assert.equal(membersRes.json.members.length, 2);
+
+  // Rotate invite code invalidates old code
+  const rotateRes = await callApi(store, '/households/invite-code/regenerate', {
+    method: 'POST',
+    token: u1.json.token,
+  });
+  assert.equal(rotateRes.status, 200);
+  assert.notEqual(rotateRes.json.inviteCode, oldCode);
+  assert.equal(rotateRes.json.inviteCode.length, 6);
+
+  // Member 2 leaves into their own fresh household
+  const leaveRes = await callApi(store, '/households/leave', {
+    method: 'POST',
+    token: u2.json.token,
+  });
+  assert.equal(leaveRes.status, 200);
+  assert.ok(leaveRes.json.token);
+  assert.notEqual(leaveRes.json.household.id, u1.json.household.id);
+
+  // Original household now has only 1 member
+  const membersAfter = await callApi(store, '/households/members', {
+    token: u1.json.token,
+  });
+  assert.equal(membersAfter.json.members.length, 1);
+});

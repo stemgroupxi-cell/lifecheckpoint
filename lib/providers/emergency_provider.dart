@@ -16,6 +16,8 @@ class EmergencyProvider extends ChangeNotifier {
       'lifecheckpoint_emergency_plan_v1';
   static const String _customSheltersKey =
       'lifecheckpoint_custom_shelters_v1';
+  static const String _officialSheltersCacheKey =
+      'lifecheckpoint_official_shelters_cache_v1';
 
   List<EmergencyContact> _defaultContacts = [];
   List<EmergencyContact> _personalContacts = [];
@@ -39,6 +41,10 @@ class EmergencyProvider extends ChangeNotifier {
   void Function(Map<String, dynamic> planMap)? onPlanSaved;
   void Function(Map<String, dynamic> shelterMap)? onShelterAdded;
   void Function(String shelterId)? onShelterDeleted;
+  Future<List<Map<String, dynamic>>> Function()? publicSheltersFetcher;
+  bool _isRefreshingShelters = false;
+
+  bool get isRefreshingShelters => _isRefreshingShelters;
 
   EmergencyProvider() {
     _defaultContacts = getDefaultEmergencyContacts();
@@ -184,10 +190,24 @@ class EmergencyProvider extends ChangeNotifier {
                   contactPerson: s['contactPerson'] ?? 'Barangay Officer',
                   contactNumber: s['contactNumber'] ?? '911',
                   capacityPeople: s['capacityPeople'] ?? 500,
+                  currentOccupancy: (s['currentOccupancy'] as num?)?.toInt() ?? 0,
                   isOpen: s['isOpen'] ?? true,
                   facilities: s['facilities'] ?? 'Community Shelter',
                 ))
             .toList();
+      }
+
+      // Load cached live official Manila shelter status (Open/Standby & occupancy)
+      final cachedOfficialJson = prefs.getString(_officialSheltersCacheKey);
+      if (cachedOfficialJson != null && cachedOfficialJson.isNotEmpty) {
+        final List<dynamic> decodedOfficial = json.decode(cachedOfficialJson);
+        final cachedList = decodedOfficial
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        if (cachedList.isNotEmpty) {
+          _applyOfficialShelterRecords(cachedList);
+        }
       }
     } catch (e) {
       debugPrint('Error loading emergency data: $e');
@@ -195,6 +215,64 @@ class EmergencyProvider extends ChangeNotifier {
 
     _isLoading = false;
     notifyListeners();
+  }
+
+  void _applyOfficialShelterRecords(List<Map<String, dynamic>> officialMaps) {
+    final existingById = {for (final c in _defaultCenters) c.id: c};
+    final nonShelterFacilities = _defaultCenters
+        .where((c) => c.facilityType != FacilityType.evacuationShelter)
+        .toList();
+
+    final nextOfficialShelters = <EvacuationCenter>[];
+    for (final s in officialMaps) {
+      final id = (s['id'] ?? '').toString();
+      if (id.isEmpty || id == 'eac_campus_reference') continue;
+      final city = (s['city'] ?? 'Manila').toString();
+      if (city.trim().toLowerCase() != 'manila') continue;
+      final existing = existingById[id];
+      nextOfficialShelters.add(
+        EvacuationCenter(
+          id: id,
+          name: (s['name'] ?? '').toString(),
+          address: (s['address'] ?? '').toString(),
+          city: city,
+          latitude: (s['latitude'] as num?)?.toDouble() ?? 14.5822,
+          longitude: (s['longitude'] as num?)?.toDouble() ?? 120.9882,
+          contactPerson: (s['contactPerson'] ?? 'Manila DRRMO').toString(),
+          contactNumber: (s['contactNumber'] ?? '(02) 8568-6909').toString(),
+          capacityPeople: (s['capacityPeople'] as num?)?.toInt() ?? 500,
+          currentOccupancy:
+              ((s['currentOccupancy'] as num?)?.toInt() ?? 0).clamp(0, 100000),
+          isOpen: s['isOpen'] == null ? true : s['isOpen'] == true,
+          facilities: (s['facilities'] ?? '').toString(),
+          facilityType:
+              existing?.facilityType ?? FacilityType.evacuationShelter,
+        ),
+      );
+    }
+
+    if (nextOfficialShelters.isNotEmpty) {
+      _defaultCenters = [...nextOfficialShelters, ...nonShelterFacilities];
+    }
+  }
+
+  Future<bool> refreshPublicShelters() async {
+    if (publicSheltersFetcher == null || _isRefreshingShelters) return false;
+    _isRefreshingShelters = true;
+    notifyListeners();
+    try {
+      final remote = await publicSheltersFetcher!();
+      if (remote.isNotEmpty) {
+        await applyRemoteShelters(remote);
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    } finally {
+      _isRefreshingShelters = false;
+      notifyListeners();
+    }
   }
 
   Future<void> _savePersonalContacts() async {
@@ -209,15 +287,19 @@ class EmergencyProvider extends ChangeNotifier {
   }
 
   Future<void> saveEmergencyPlan(HouseholdEmergencyPlan plan) async {
-    _emergencyPlan = plan;
+    final mergedPlan = plan.copyWith(
+      personalContacts: List<EmergencyContact>.from(_personalContacts),
+      lastUpdated: plan.lastUpdated,
+    );
+    _emergencyPlan = mergedPlan;
     notifyListeners();
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_emergencyPlanKey, plan.toJson());
+      await prefs.setString(_emergencyPlanKey, mergedPlan.toJson());
     } catch (e) {
       debugPrint('Error saving emergency plan: $e');
     }
-    onPlanSaved?.call(plan.toMap());
+    onPlanSaved?.call(mergedPlan.toMap());
   }
 
   Future<void> applyRemotePlan(
@@ -225,26 +307,45 @@ class EmergencyProvider extends ChangeNotifier {
     bool forceReplace = false,
   }) async {
     final remote = HouseholdEmergencyPlan.fromMap(planMap);
+    final hasRemoteContactsKey = planMap.containsKey('personalContacts');
     if (forceReplace ||
         !remote.lastUpdated.isBefore(_emergencyPlan.lastUpdated) ||
         (_emergencyPlan.homeAddress.isEmpty && remote.homeAddress.isNotEmpty)) {
-      _emergencyPlan = remote;
+      if (forceReplace) {
+        _personalContacts = List<EmergencyContact>.from(remote.personalContacts);
+        await _savePersonalContacts();
+      } else if (hasRemoteContactsKey) {
+        final mergedById = <String, EmergencyContact>{
+          for (final c in _personalContacts) c.id: c,
+        };
+        for (final c in remote.personalContacts) {
+          mergedById[c.id] = c;
+        }
+        _personalContacts = mergedById.values.toList();
+        await _savePersonalContacts();
+      }
+      _emergencyPlan = remote.copyWith(
+        personalContacts: List<EmergencyContact>.from(_personalContacts),
+        lastUpdated: remote.lastUpdated,
+      );
       try {
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_emergencyPlanKey, remote.toJson());
+        await prefs.setString(_emergencyPlanKey, _emergencyPlan.toJson());
       } catch (_) {}
       notifyListeners();
     }
   }
 
-  /// Resets local household plan & custom shelters cleanly on Sign Out (cloud data stays safe).
+  /// Resets local household plan, personal contacts & custom shelters cleanly on Sign Out (cloud data stays safe).
   Future<void> resetLocalSession() async {
     _emergencyPlan = HouseholdEmergencyPlan();
     _customCenters = [];
+    _personalContacts = [];
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_emergencyPlanKey);
       await prefs.remove(_customSheltersKey);
+      await prefs.remove(_personalContactsKey);
     } catch (_) {}
     notifyListeners();
   }
@@ -342,55 +443,42 @@ class EmergencyProvider extends ChangeNotifier {
   Future<void> applyRemoteShelters(List<Map<String, dynamic>> shelters) async {
     if (shelters.isEmpty) return;
 
-    final officialList = <EvacuationCenter>[];
+    final officialMaps = <Map<String, dynamic>>[];
     final customList = <EvacuationCenter>[];
 
     for (final s in shelters) {
-      final center = EvacuationCenter(
-        id: (s['id'] ?? '').toString(),
-        name: (s['name'] ?? '').toString(),
-        address: (s['address'] ?? '').toString(),
-        city: (s['city'] ?? 'Manila').toString(),
-        latitude: (s['latitude'] as num?)?.toDouble() ?? 14.5822,
-        longitude: (s['longitude'] as num?)?.toDouble() ?? 120.9882,
-        contactPerson: (s['contactPerson'] ?? 'DRRMO Officer').toString(),
-        contactNumber: (s['contactNumber'] ?? '911').toString(),
-        capacityPeople: (s['capacityPeople'] as num?)?.toInt() ?? 500,
-        isOpen: s['isOpen'] == null ? true : s['isOpen'] == true,
-        facilities: (s['facilities'] ?? '').toString(),
-      );
       if (s['isOfficial'] == true) {
-        officialList.add(center);
+        officialMaps.add(s);
       } else {
-        customList.add(center);
+        customList.add(
+          EvacuationCenter(
+            id: (s['id'] ?? '').toString(),
+            name: (s['name'] ?? '').toString(),
+            address: (s['address'] ?? '').toString(),
+            city: (s['city'] ?? 'Manila').toString(),
+            latitude: (s['latitude'] as num?)?.toDouble() ?? 14.5822,
+            longitude: (s['longitude'] as num?)?.toDouble() ?? 120.9882,
+            contactPerson: (s['contactPerson'] ?? 'DRRMO Officer').toString(),
+            contactNumber: (s['contactNumber'] ?? '911').toString(),
+            capacityPeople: (s['capacityPeople'] as num?)?.toInt() ?? 500,
+            currentOccupancy:
+                ((s['currentOccupancy'] as num?)?.toInt() ?? 0).clamp(0, 100000),
+            isOpen: s['isOpen'] == null ? true : s['isOpen'] == true,
+            facilities: (s['facilities'] ?? '').toString(),
+          ),
+        );
       }
     }
 
-    if (officialList.isNotEmpty) {
-      final mergedDefaults = {for (final c in _defaultCenters) c.id: c};
-      for (final c in officialList) {
-        if (c.id == 'eac_campus_reference') continue;
-        if (c.city.trim().toLowerCase() != 'manila') continue;
-        final existing = mergedDefaults[c.id];
-        mergedDefaults[c.id] = existing != null
-            ? EvacuationCenter(
-                id: c.id,
-                name: c.name,
-                address: c.address,
-                city: c.city,
-                latitude: c.latitude,
-                longitude: c.longitude,
-                contactPerson: c.contactPerson,
-                contactNumber: c.contactNumber,
-                capacityPeople: c.capacityPeople,
-                isOpen: c.isOpen,
-                facilities: c.facilities,
-                facilityType: existing.facilityType,
-              )
-            : c;
-      }
-      mergedDefaults.remove('eac_campus_reference');
-      _defaultCenters = mergedDefaults.values.toList();
+    if (officialMaps.isNotEmpty) {
+      _applyOfficialShelterRecords(officialMaps);
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _officialSheltersCacheKey,
+          json.encode(officialMaps),
+        );
+      } catch (_) {}
     }
     if (customList.isNotEmpty) {
       final merged = {for (final c in _customCenters) c.id: c};
@@ -411,6 +499,7 @@ class EmergencyProvider extends ChangeNotifier {
                   'contactPerson': c.contactPerson,
                   'contactNumber': c.contactNumber,
                   'capacityPeople': c.capacityPeople,
+                  'currentOccupancy': c.currentOccupancy,
                   'isOpen': c.isOpen,
                   'facilities': c.facilities,
                 })
@@ -451,13 +540,25 @@ class EmergencyProvider extends ChangeNotifier {
   void addPersonalContact(EmergencyContact contact) {
     _personalContacts.add(contact);
     _savePersonalContacts();
+    _syncPlanWithPersonalContacts();
     notifyListeners();
   }
 
   void removePersonalContact(String id) {
     _personalContacts.removeWhere((c) => c.id == id);
     _savePersonalContacts();
+    _syncPlanWithPersonalContacts();
     notifyListeners();
+  }
+
+  void _syncPlanWithPersonalContacts() {
+    _emergencyPlan = _emergencyPlan.copyWith(
+      personalContacts: List<EmergencyContact>.from(_personalContacts),
+    );
+    SharedPreferences.getInstance().then((prefs) {
+      prefs.setString(_emergencyPlanKey, _emergencyPlan.toJson());
+    }).catchError((_) {});
+    onPlanSaved?.call(_emergencyPlan.toMap());
   }
 
   /// Launch phone dialer directly (Works offline via native cellular telecommunications)

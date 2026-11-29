@@ -18,9 +18,11 @@ import type { DataStore } from './repository.js';
 import type {
   AdvisorySeverity,
   EvacuationCenterRecord,
+  FloodCorridorStatus,
   HouseholdProfileData,
   IsoEvaluationRecord,
   KitItemRecord,
+  PushSubscriptionRecord,
   UserRole,
 } from './types.js';
 import {
@@ -46,11 +48,102 @@ function isValidEmail(email: string): boolean {
   );
 }
 
-function json(data: unknown, status = 200): Response {
+function json(
+  data: unknown,
+  status = 200,
+  extraHeaders?: Record<string, string>,
+): Response {
   return Response.json(data, {
     status,
-    headers: { 'cache-control': 'no-store' },
+    headers: { 'cache-control': 'no-store', ...extraHeaders },
   });
+}
+
+function getClientIp(req: Request): string {
+  const xff = req.headers.get('x-forwarded-for');
+  if (xff) {
+    const first = xff.split(',')[0]?.trim();
+    if (first) return first.slice(0, 64);
+  }
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp.slice(0, 64);
+  return 'unknown';
+}
+
+async function checkRateLimitOrReject(
+  store: DataStore,
+  key: string,
+  maxRequests: number,
+  windowMs: number,
+): Promise<Response | null> {
+  try {
+    const res = await store.checkRateLimit(key, maxRequests, windowMs);
+    if (!res.allowed) {
+      return json(
+        {
+          error: `Too many requests. Please wait ${res.retryAfterSeconds} second(s) and try again.`,
+          retryAfterSeconds: res.retryAfterSeconds,
+        },
+        429,
+        { 'retry-after': String(res.retryAfterSeconds) },
+      );
+    }
+  } catch (err) {
+    console.warn('[LifeCheckpoint RateLimit Warning]', err);
+  }
+  return null;
+}
+
+async function dispatchWebPushBatches(
+  subs: PushSubscriptionRecord[],
+  payload: Record<string, unknown>,
+  store: DataStore,
+  sender: typeof sendWebPushNotification,
+  opts: { urgency: 'high' | 'normal'; ttlSeconds: number; deadlineMs: number },
+): Promise<{ sent: number; expired: number }> {
+  if (subs.length === 0) return { sent: 0, expired: 0 };
+  const vapid = await store.getOrCreateVapidKeys();
+  const startedAt = Date.now();
+  const batchSize = 50;
+  let sentCount = 0;
+  let expiredCount = 0;
+
+  for (let i = 0; i < subs.length; i += batchSize) {
+    const remainingMs = opts.deadlineMs - (Date.now() - startedAt);
+    if (remainingMs <= 150) break;
+
+    const batch = subs.slice(i, i + batchSize);
+    const fanout = Promise.allSettled(
+      batch.map(async (sub) => {
+        const res = await sender(sub, payload, vapid, {
+          urgency: opts.urgency,
+          ttlSeconds: opts.ttlSeconds,
+        });
+        if (res.expired) {
+          await store.deletePushSubscription(sub.endpoint).catch(() => {});
+        }
+        return res;
+      }),
+    );
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const results = await Promise.race([
+      fanout,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), remainingMs);
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+    if (!Array.isArray(results)) break;
+    for (const r of results) {
+      if (r.status === 'fulfilled') {
+        if (r.value.ok) sentCount++;
+        if (r.value.expired) expiredCount++;
+      }
+    }
+  }
+
+  return { sent: sentCount, expired: expiredCount };
 }
 
 function normalizeApiPath(rawUrl: string): string {
@@ -221,6 +314,15 @@ export async function handleApiRequest(
     }
 
     if (method === 'POST' && path === '/auth/register') {
+      const ip = getClientIp(req);
+      const limited = await checkRateLimitOrReject(
+        store,
+        `register:${ip}`,
+        15,
+        60 * 60 * 1000,
+      );
+      if (limited) return limited;
+
       const body = await parseJsonBody(req);
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
       const password = typeof body.password === 'string' ? body.password : '';
@@ -308,12 +410,29 @@ export async function handleApiRequest(
     }
 
     if (method === 'POST' && path === '/auth/login') {
+      const ip = getClientIp(req);
+      const ipLimited = await checkRateLimitOrReject(
+        store,
+        `login:${ip}`,
+        40,
+        15 * 60 * 1000,
+      );
+      if (ipLimited) return ipLimited;
+
       const body = await parseJsonBody(req);
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
       const password = typeof body.password === 'string' ? body.password : '';
       if (!isValidEmail(email) || !password || password.length > 128) {
         return json({ error: 'Email and password are required.' }, 400);
       }
+
+      const emailLimited = await checkRateLimitOrReject(
+        store,
+        `login:${ip}:${email}`,
+        15,
+        15 * 60 * 1000,
+      );
+      if (emailLimited) return emailLimited;
 
       const user = await store.getUserByEmail(email);
       if (!user || !verifyPassword(password, user.passwordHash)) {
@@ -444,6 +563,15 @@ export async function handleApiRequest(
     }
 
     if (method === 'POST' && path === '/auth/forgot-password') {
+      const ip = getClientIp(req);
+      const limited = await checkRateLimitOrReject(
+        store,
+        `forgot:${ip}`,
+        8,
+        15 * 60 * 1000,
+      );
+      if (limited) return limited;
+
       const body = await parseJsonBody(req);
       const email =
         typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -628,6 +756,99 @@ export async function handleApiRequest(
       });
     }
 
+    if (method === 'GET' && path === '/households/members') {
+      const claims = await getActiveSession(req, store);
+      if (!claims) return json({ error: 'Unauthorized' }, 401);
+
+      const household = await store.getHouseholdById(claims.householdId);
+      if (!household) return json({ error: 'Household not found.' }, 404);
+      const members = await store.getHouseholdMembers(claims.householdId);
+
+      return json({
+        household: {
+          id: household.id,
+          name: household.name,
+          inviteCode: household.inviteCode,
+        },
+        members: members.map((m) => ({
+          ...m,
+          isCurrentUser: m.id === claims.sub,
+        })),
+      });
+    }
+
+    if (method === 'POST' && path === '/households/invite-code/regenerate') {
+      const claims = await getActiveSession(req, store);
+      if (!claims) return json({ error: 'Unauthorized' }, 401);
+      if (claims.role === 'admin') {
+        return json({ error: 'Only household accounts can rotate family invite codes.' }, 403);
+      }
+
+      let nextCode = generateInviteCode(6);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const collision = await store.getHouseholdByInviteCode(nextCode);
+        if (!collision) break;
+        nextCode = generateInviteCode(6);
+      }
+
+      const updated = await store.regenerateHouseholdInviteCode(
+        claims.householdId,
+        nextCode,
+      );
+      if (!updated) return json({ error: 'Household not found.' }, 404);
+
+      return json({
+        inviteCode: updated.inviteCode,
+        household: {
+          id: updated.id,
+          name: updated.name,
+          inviteCode: updated.inviteCode,
+        },
+      });
+    }
+
+    if (method === 'POST' && path === '/households/leave') {
+      const claims = await getActiveSession(req, store);
+      if (!claims) return json({ error: 'Unauthorized' }, 401);
+      if (claims.role === 'admin') {
+        return json({ error: 'Admin accounts cannot leave a household.' }, 403);
+      }
+
+      const members = await store.getHouseholdMembers(claims.householdId);
+      if (members.length <= 1) {
+        return json(
+          { error: 'You are the only member of this household. Use another Family Code to join a different household.' },
+          400,
+        );
+      }
+
+      const freshHousehold = await store.createHousehold(
+        `${claims.fullName.split(' ')[0]}'s Household`,
+        generateInviteCode(6),
+      );
+      await store.updateUserHousehold(claims.sub, freshHousehold.id);
+      const token = signJwt(
+        {
+          sub: claims.sub,
+          email: claims.email,
+          fullName: claims.fullName,
+          role: claims.role,
+          householdId: freshHousehold.id,
+          tv: claims.tv,
+        },
+        getRequiredEnv('JWT_SECRET'),
+      );
+
+      return json({
+        token,
+        household: {
+          id: freshHousehold.id,
+          name: freshHousehold.name,
+          inviteCode: freshHousehold.inviteCode,
+        },
+      });
+    }
+
     if (method === 'GET' && path === '/sync/bundle') {
       const claims = await getActiveSession(req, store);
       if (!claims) return json({ error: 'Unauthorized' }, 401);
@@ -652,7 +873,7 @@ export async function handleApiRequest(
           const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 140) : '';
           if (!id || !name) continue;
           const catNum = typeof obj.category === 'number' && Number.isFinite(obj.category)
-            ? Math.max(0, Math.min(20, Math.round(obj.category)))
+            ? Math.max(0, Math.min(6, Math.round(obj.category)))
             : 0;
           const qtyNum = typeof obj.quantity === 'number' && Number.isFinite(obj.quantity)
             ? Math.max(0, Math.min(100000, Math.round(obj.quantity)))
@@ -757,7 +978,61 @@ export async function handleApiRequest(
         latitude: typeof body.latitude === 'number' ? body.latitude : null,
         longitude: typeof body.longitude === 'number' ? body.longitude : null,
       });
-      return json({ checkin: record }, 201);
+
+      // Dispatch high-urgency Web Push alerts to household relatives & DRRM admins on distress/evacuation check-ins
+      let pushSent = 0;
+      const upperStatus = status.toUpperCase();
+      const isUrgentCheckin =
+        upperStatus.includes('ASSIST') ||
+        upperStatus.includes('HELP') ||
+        upperStatus.includes('SOS') ||
+        upperStatus.includes('EVAC');
+      if (isUrgentCheckin) {
+        try {
+          const targetSubs = await store.getHouseholdAndAdminPushSubscriptions(
+            claims.householdId,
+            claims.sub,
+          );
+          if (targetSubs.length > 0) {
+            const hh = await store.getHouseholdById(claims.householdId);
+            const sender = opts?.sendWebPush ?? sendWebPushNotification;
+            const gpsText =
+              record.latitude != null && record.longitude != null
+                ? ` • GPS: ${record.latitude.toFixed(4)}, ${record.longitude.toFixed(4)}`
+                : '';
+            const householdLabel = hh?.name ? ` (${hh.name})` : '';
+            const isSos =
+              upperStatus.includes('ASSIST') ||
+              upperStatus.includes('HELP') ||
+              upperStatus.includes('SOS');
+            const pushPayload = {
+              title: isSos
+                ? `FAMILY SOS: ${record.authorName}${householdLabel}`
+                : `FAMILY EVACUATING: ${record.authorName}${householdLabel}`,
+              body: `${note || status}${gpsText}`,
+              severity: isSos ? 'critical' : 'warning',
+              tag: `checkin-${record.id}`,
+              url: './',
+            };
+            const dispatchResult = await dispatchWebPushBatches(
+              targetSubs,
+              pushPayload,
+              store,
+              sender,
+              {
+                urgency: 'high',
+                ttlSeconds: 1800,
+                deadlineMs: 4000,
+              },
+            );
+            pushSent = dispatchResult.sent;
+          }
+        } catch {
+          // Non-fatal: check-in is already persisted in PostgreSQL
+        }
+      }
+
+      return json({ checkin: record, pushSent }, 201);
     }
 
     if (method === 'GET' && path === '/shelters') {
@@ -809,6 +1084,10 @@ export async function handleApiRequest(
           typeof body.capacityPeople === 'number'
             ? Math.max(0, Math.min(100000, Math.round(body.capacityPeople)))
             : 400,
+        currentOccupancy:
+          typeof body.currentOccupancy === 'number' && Number.isFinite(body.currentOccupancy)
+            ? Math.max(0, Math.min(100000, Math.round(body.currentOccupancy)))
+            : 0,
         isOpen: typeof body.isOpen === 'boolean' ? body.isOpen : true,
         facilities:
           typeof body.facilities === 'string' && body.facilities.trim()
@@ -857,8 +1136,12 @@ export async function handleApiRequest(
       const updated = await store.updateShelterStatus(id, {
         isOpen: typeof body.isOpen === 'boolean' ? body.isOpen : undefined,
         capacityPeople:
-          typeof body.capacityPeople === 'number'
-            ? Math.max(0, Math.round(body.capacityPeople))
+          typeof body.capacityPeople === 'number' && Number.isFinite(body.capacityPeople)
+            ? Math.max(0, Math.min(100000, Math.round(body.capacityPeople)))
+            : undefined,
+        currentOccupancy:
+          typeof body.currentOccupancy === 'number' && Number.isFinite(body.currentOccupancy)
+            ? Math.max(0, Math.min(100000, Math.round(body.currentOccupancy)))
             : undefined,
         name:
           typeof body.name === 'string' && body.name.trim()
@@ -922,6 +1205,15 @@ export async function handleApiRequest(
     }
 
     if (method === 'POST' && path === '/push/subscribe') {
+      const ip = getClientIp(req);
+      const limited = await checkRateLimitOrReject(
+        store,
+        `push_sub:${ip}`,
+        30,
+        15 * 60 * 1000,
+      );
+      if (limited) return limited;
+
       const body = await parseJsonBody(req);
       const endpoint =
         typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
@@ -1005,54 +1297,59 @@ export async function handleApiRequest(
         authorName: claims?.fullName || 'DRRM Admin',
       });
 
-      // Best-effort W3C Web Push fanout to subscribed devices (strictly capped so publish never stalls)
+      // Best-effort W3C Web Push fanout across all subscribed devices (paginated, bounded deadline)
       let pushSent = 0;
       try {
-        const subs = await store.getPushSubscriptions(200);
-        if (subs.length > 0) {
-          const vapid = await store.getOrCreateVapidKeys();
-          const sender = opts?.sendWebPush ?? sendWebPushNotification;
-          const prefix =
-            advisory.severity === 'critical'
-              ? 'EMERGENCY ALERT'
-              : advisory.severity === 'warning'
-                ? 'DRRM WARNING'
-                : 'DRRM ADVISORY';
-          const pushPayload = {
-            title: `${prefix}: ${advisory.title}`,
-            body: `${advisory.area} — ${advisory.message}`,
-            severity: advisory.severity,
-            area: advisory.area,
-            tag: `advisory-${advisory.id}`,
-            url: './',
-          };
+        const sender = opts?.sendWebPush ?? sendWebPushNotification;
+        const prefix =
+          advisory.severity === 'critical'
+            ? 'EMERGENCY ALERT'
+            : advisory.severity === 'warning'
+              ? 'DRRM WARNING'
+              : 'DRRM ADVISORY';
+        const pushPayload = {
+          title: `${prefix}: ${advisory.title}`,
+          body: `${advisory.area} — ${advisory.message}`,
+          severity: advisory.severity,
+          area: advisory.area,
+          tag: `advisory-${advisory.id}`,
+          url: './',
+        };
 
-          const fanout = Promise.allSettled(
-            subs.map(async (sub) => {
-              const res = await sender(sub, pushPayload, vapid, {
+        const startedAt = Date.now();
+        const totalDeadlineMs = 8000;
+        const pageSize = 250;
+        let offset = 0;
+        const seenEndpoints = new Set<string>();
+
+        while (Date.now() - startedAt < totalDeadlineMs - 200) {
+          const page = await store.getPushSubscriptions(pageSize, offset);
+          if (page.length === 0) break;
+          const fresh = page.filter((s) => {
+            if (seenEndpoints.has(s.endpoint)) return false;
+            seenEndpoints.add(s.endpoint);
+            return true;
+          });
+          let deletedOnPage = 0;
+          if (fresh.length > 0) {
+            const remainingMs = totalDeadlineMs - (Date.now() - startedAt);
+            const batchRes = await dispatchWebPushBatches(
+              fresh,
+              pushPayload,
+              store,
+              sender,
+              {
                 urgency: advisory.severity === 'critical' ? 'high' : 'normal',
                 ttlSeconds: 3600,
-              });
-              if (res.expired) {
-                await store.deletePushSubscription(sub.endpoint).catch(() => {});
-              }
-              return res;
-            }),
-          );
-
-          let fanoutTimer: ReturnType<typeof setTimeout> | undefined;
-          const results = await Promise.race([
-            fanout,
-            new Promise<null>((resolve) => {
-              fanoutTimer = setTimeout(() => resolve(null), 5000);
-            }),
-          ]);
-          if (fanoutTimer) clearTimeout(fanoutTimer);
-          if (Array.isArray(results)) {
-            pushSent = results.filter(
-              (r) => r.status === 'fulfilled' && r.value.ok,
-            ).length;
+                deadlineMs: remainingMs,
+              },
+            );
+            pushSent += batchRes.sent;
+            deletedOnPage = batchRes.expired;
           }
+          if (page.length < pageSize) break;
+          if (fresh.length === 0) break;
+          offset += Math.max(0, page.length - deletedOnPage);
         }
       } catch {
         // Non-fatal: advisory is already persisted in PostgreSQL
@@ -1149,9 +1446,13 @@ export async function handleApiRequest(
             ? body.contactNumber.trim()
             : '(02) 8568-6909',
         capacityPeople:
-          typeof body.capacityPeople === 'number'
-            ? Math.max(0, Math.round(body.capacityPeople))
+          typeof body.capacityPeople === 'number' && Number.isFinite(body.capacityPeople)
+            ? Math.max(0, Math.min(100000, Math.round(body.capacityPeople)))
             : 500,
+        currentOccupancy:
+          typeof body.currentOccupancy === 'number' && Number.isFinite(body.currentOccupancy)
+            ? Math.max(0, Math.min(100000, Math.round(body.currentOccupancy)))
+            : 0,
         isOpen: typeof body.isOpen === 'boolean' ? body.isOpen : true,
         facilities:
           typeof body.facilities === 'string' && body.facilities.trim()
@@ -1218,7 +1519,54 @@ export async function handleApiRequest(
       return json({ error: 'Upstream telemetry temporarily unavailable.' }, 503);
     }
 
+    if (method === 'GET' && path === '/flood-status') {
+      const corridors = await store.getFloodCorridors();
+      return json({ corridors });
+    }
+
+    if (method === 'PATCH' && path.startsWith('/admin/flood-status/')) {
+      const claims = await getActiveSession(req, store);
+      if (!isAdminAuthorized(req, claims)) {
+        return json({ error: 'Admin authorization required to update flood status.' }, 403);
+      }
+      const id = decodeURIComponent(path.slice('/admin/flood-status/'.length)).trim();
+      if (!id) return json({ error: 'Corridor id is required.' }, 400);
+
+      const body = await parseJsonBody(req);
+      const rawStatus =
+        typeof body.status === 'string' ? body.status.trim().toLowerCase() : undefined;
+      const validStatuses: FloodCorridorStatus[] = [
+        'passable',
+        'gutter_deep',
+        'knee_deep',
+        'impassable',
+      ];
+      if (rawStatus !== undefined && !validStatuses.includes(rawStatus as FloodCorridorStatus)) {
+        return json(
+          { error: 'Status must be passable, gutter_deep, knee_deep, or impassable.' },
+          400,
+        );
+      }
+      const updated = await store.updateFloodCorridor(id, {
+        status: rawStatus as FloodCorridorStatus | undefined,
+        notes:
+          typeof body.notes === 'string' ? body.notes.trim().slice(0, 300) : undefined,
+        updatedBy: claims?.fullName || 'Manila DRRMO Admin',
+      });
+      if (!updated) return json({ error: 'Flood corridor not found.' }, 404);
+      return json({ corridor: updated });
+    }
+
     if (method === 'POST' && path === '/evaluations') {
+      const ip = getClientIp(req);
+      const limited = await checkRateLimitOrReject(
+        store,
+        `eval:${ip}`,
+        10,
+        60 * 60 * 1000,
+      );
+      if (limited) return limited;
+
       const claims = await getActiveSession(req, store);
       const body = await parseJsonBody(req);
 

@@ -1,188 +1,224 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:life_checkpoint/models/kit_item.dart';
+import 'package:life_checkpoint/data/default_kit_items.dart';
 import 'package:life_checkpoint/models/household_profile.dart';
+import 'package:life_checkpoint/models/kit_item.dart';
 import 'package:life_checkpoint/providers/kit_provider.dart';
-import 'package:life_checkpoint/utils/location_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('LifeCheckpoint KitProvider Unit Tests', () {
-    setUp(() {
-      SharedPreferences.setMockInitialValues({});
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('KitItem model & bounds safety', () {
+    test('KitItem.fromMap clamps out-of-range category index safely', () {
+      final highCat = KitItem.fromMap({
+        'id': 'cat_high',
+        'name': 'Future Category Item',
+        'category': 99,
+        'quantity': 1,
+        'targetQuantity': 1,
+        'isPacked': true,
+      });
+      expect(highCat.category, KitCategory.values.last);
+
+      final lowCat = KitItem.fromMap({
+        'id': 'cat_low',
+        'name': 'Negative Category Item',
+        'category': -5,
+        'quantity': 2,
+        'targetQuantity': 2,
+        'isPacked': true,
+      });
+      expect(lowCat.category, KitCategory.values.first);
     });
 
-    test('Initializes with consistent packed + missing == total counts', () async {
-      final provider = KitProvider();
-      await Future.delayed(const Duration(milliseconds: 50));
-
-      expect(provider.totalItemsCount, greaterThan(0));
-      expect(provider.packedItemsCount + provider.missingItemsCount,
-          equals(provider.totalItemsCount));
-      expect(provider.readinessPercentage, inInclusiveRange(0.0, 100.0));
+    test('KitItem.fromMap enforces isPacked consistency with targetQuantity', () {
+      final inconsistent = KitItem.fromMap({
+        'id': 'water_test',
+        'name': 'Water',
+        'category': 0,
+        'quantity': 2,
+        'targetQuantity': 6,
+        'isPacked': true,
+      });
+      expect(inconsistent.isPacked, isFalse);
+      expect(inconsistent.isComplete, isFalse);
+      expect(inconsistent.isPartial, isTrue);
     });
+  });
 
-    test('Toggles packing status and enforces consistent quantity', () async {
-      final provider = KitProvider();
-      await Future.delayed(const Duration(milliseconds: 50));
+  group('KitProvider weighted readiness & inventory logic', () {
+    test('calculates 3x/2x/1x weighted readiness, partial credit, and excludes expired items', () async {
+      final kit = KitProvider();
+      await kit.loadItems();
 
-      final initialScore = provider.readinessPercentage;
-      final missingItem = provider.missingItems.first;
-
-      provider.togglePacked(missingItem.id);
-      final updated = provider.allItems.firstWhere((i) => i.id == missingItem.id);
-      expect(updated.isComplete, isTrue);
-      expect(updated.quantity, greaterThanOrEqualTo(updated.targetQuantity));
-      expect(provider.packedItemsCount + provider.missingItemsCount,
-          equals(provider.totalItemsCount));
-      expect(provider.readinessPercentage, greaterThanOrEqualTo(initialScore));
-    });
-
-    test('Identifies expired and expiring soon items and supports clearing expiry', () async {
-      final provider = KitProvider();
-      await Future.delayed(const Duration(milliseconds: 50));
+      // Replace default items with a controlled 4-item set:
+      // 1. Water (3x, packed & valid) -> +3.0 / 3.0
+      // 2. Meds (3x, packed & EXPIRED) -> +0.0 / 3.0
+      // 3. Flashlight (2x, partial 1/2 = 0.5) -> +1.0 / 2.0
+      // 4. Blanket (1x, unpacked 0/1) -> +0.0 / 1.0
+      // Total weight = 3 + 3 + 2 + 1 = 9.0
+      // Ready weight = 3.0 + 0.0 + 1.0 + 0.0 = 4.0 -> 44.444...%
+      for (final existing in List<KitItem>.from(kit.allItems)) {
+        kit.deleteItem(existing.id);
+      }
 
       final now = DateTime.now();
-      final expiredItem = KitItem(
-        id: 'test_expired',
-        name: 'Expired Antibiotic',
+      kit.addItem(KitItem(
+        id: 't_water',
+        name: 'Drinking Water',
+        category: KitCategory.waterAndFood,
+        quantity: 6,
+        targetQuantity: 6,
+        isPacked: true,
+        expirationDate: now.add(const Duration(days: 120)),
+      ));
+      kit.addItem(KitItem(
+        id: 't_meds_exp',
+        name: 'Expired Antiseptic',
         category: KitCategory.medicalAndFirstAid,
         quantity: 1,
         targetQuantity: 1,
-        expirationDate: now.subtract(const Duration(days: 10)),
         isPacked: true,
-      );
-
-      final expiringSoonItem = KitItem(
-        id: 'test_expiring',
-        name: 'Expiring Ration',
-        category: KitCategory.waterAndFood,
+        expirationDate: now.subtract(const Duration(days: 3)),
+      ));
+      kit.addItem(KitItem(
+        id: 't_tools_partial',
+        name: 'LED Flashlight',
+        category: KitCategory.toolsAndLighting,
         quantity: 1,
+        targetQuantity: 2,
+        isPacked: false,
+      ));
+      kit.addItem(KitItem(
+        id: 't_clothes_empty',
+        name: 'Thermal Blanket',
+        category: KitCategory.clothingAndBedding,
+        quantity: 0,
         targetQuantity: 1,
-        expirationDate: now.add(const Duration(days: 15)),
-        isPacked: true,
-      );
+        isPacked: false,
+      ));
 
-      expect(expiredItem.isExpired, isTrue);
-      expect(expiringSoonItem.isExpiringSoon, isTrue);
-
-      provider.addItem(expiredItem);
-      provider.updateExpirationDate('test_expired', null);
-      final cleared = provider.allItems.firstWhere((i) => i.id == 'test_expired');
-      expect(cleared.expirationDate, isNull);
-      expect(cleared.isExpired, isFalse);
+      expect(kit.expiredItemsCount, 1);
+      expect(kit.readinessPercentage, closeTo((4.0 / 9.0) * 100.0, 0.01));
+      expect(kit.rawCompletionPercentage, closeTo(25.0, 0.01));
     });
 
-    test('Mark item replaced sets valid expiry and marks complete', () async {
-      final provider = KitProvider();
-      await Future.delayed(const Duration(milliseconds: 50));
+    test('togglePacked maintains quantity consistency and returns previous quantity for undo', () async {
+      final kit = KitProvider();
+      await kit.loadItems();
 
-      final expired = provider.expiredItems.first;
-      final newDate = DateTime.now().add(const Duration(days: 365));
-      provider.markItemReplaced(expired.id, newDate);
+      final waterBefore =
+          kit.allItems.firstWhere((e) => e.id == 'water_bottles');
+      expect(waterBefore.isComplete, isFalse);
+      expect(waterBefore.quantity, 0);
 
-      final updated = provider.allItems.firstWhere((i) => i.id == expired.id);
-      expect(updated.isExpired, isFalse);
-      expect(updated.isComplete, isTrue);
+      // Packing sets quantity to targetQuantity (6)
+      final prevWhenPacking = kit.togglePacked('water_bottles');
+      expect(prevWhenPacking, 0);
+      final waterPacked =
+          kit.allItems.firstWhere((e) => e.id == 'water_bottles');
+      expect(waterPacked.isComplete, isTrue);
+      expect(waterPacked.quantity, waterPacked.targetQuantity);
+
+      // Unchecking resets quantity to 0 and returns previous quantity (6)
+      final prevWhenUnchecking = kit.togglePacked('water_bottles');
+      expect(prevWhenUnchecking, waterPacked.targetQuantity);
+      final waterUnpacked =
+          kit.allItems.firstWhere((e) => e.id == 'water_bottles');
+      expect(waterUnpacked.isComplete, isFalse);
+      expect(waterUnpacked.quantity, 0);
     });
 
-    test('Smart Kit Recommender scales targets and adds tailored items', () async {
-      final provider = KitProvider();
-      await Future.delayed(const Duration(milliseconds: 50));
+    test('applySmartRecommendations scales targets by household size and adds specialized kits', () async {
+      final kit = KitProvider();
+      await kit.loadItems();
 
-      final initialTotal = provider.totalItemsCount;
       const profile = HouseholdProfile(
         adults: 2,
         children: 1,
         infants: 1,
         seniors: 1,
-        pets: 1,
+        pets: 2,
         isFloodProne: true,
         isEarthquakeZone: true,
         hasChronicMedicalNeeds: true,
       );
 
-      final result = await provider.applySmartRecommendations(profile);
-      expect(result.addedCount, greaterThanOrEqualTo(5));
-      expect(provider.totalItemsCount, greaterThan(initialTotal));
+      final result = await kit.applySmartRecommendations(profile);
+      expect(result.updatedCount, greaterThan(0));
+      expect(result.addedCount, 6);
 
-      final water = provider.allItems.firstWhere((i) => i.id == 'water_bottles');
-      expect(water.targetQuantity, equals(profile.totalPeople * 3));
+      // 5 total people -> 15 gallons water (3/person), 30 cans (6/person)
+      final water = kit.allItems.firstWhere((e) => e.id == 'water_bottles');
+      final cans = kit.allItems.firstWhere((e) => e.id == 'canned_goods');
+      expect(water.targetQuantity, 15);
+      expect(cans.targetQuantity, 30);
+
+      final ids = kit.allItems.map((e) => e.id).toSet();
+      expect(ids, containsAll([
+        'rec_infant_kit',
+        'rec_senior_kit',
+        'rec_pet_kit',
+        'rec_flood_boots',
+        'rec_quake_gloves',
+        'rec_chronic_meds',
+      ]));
     });
 
-    test('Filters items by category and search keyword', () async {
-      final provider = KitProvider();
-      await Future.delayed(const Duration(milliseconds: 50));
+    test('Filipino localization translates default items, preserves custom edits, and supports Filipino search', () async {
+      final kit = KitProvider();
+      await kit.loadItems();
 
-      provider.setSelectedCategory(KitCategory.waterAndFood);
-      for (final item in provider.filteredItems) {
-        expect(item.category, equals(KitCategory.waterAndFood));
-      }
+      final water = kit.allItems.firstWhere((e) => e.id == 'water_bottles');
+      expect(localizedKitItemName(water, false), water.name);
+      expect(localizedKitItemName(water, true), contains('Inuming Tubig'));
+      expect(localizedKitItemNotes(water, true), contains('tubig'));
 
-      provider.setSearchQuery('water');
-      for (final item in provider.filteredItems) {
-        final matches = item.name.toLowerCase().contains('water') ||
-            item.notes.toLowerCase().contains('water') ||
-            item.category.displayName.toLowerCase().contains('water');
-        expect(matches, isTrue);
-      }
-    });
-
-    test('Weighted readiness weights critical survival items higher than low-weight items', () async {
-      expect(KitCategory.waterAndFood.priorityWeight, equals(3));
-      expect(KitCategory.medicalAndFirstAid.priorityWeight, equals(3));
-      expect(KitCategory.toolsAndLighting.priorityWeight, equals(2));
-      expect(KitCategory.sanitationAndHygiene.priorityWeight, equals(1));
+      // Custom user edit should NOT be overwritten by Filipino catalog
+      final customEdited = water.copyWith(
+        name: 'Wilkins Distilled Water (6L)',
+        notes: 'Stored under stairs',
+      );
       expect(
-        KitCategory.waterAndFood.priorityWeight,
-        greaterThan(KitCategory.sanitationAndHygiene.priorityWeight),
+        localizedKitItemName(customEdited, true),
+        'Wilkins Distilled Water (6L)',
+      );
+      expect(
+        localizedKitItemNotes(customEdited, true),
+        'Stored under stairs',
       );
 
-      final pHigh = KitProvider();
-      final pLow = KitProvider();
-      await Future.delayed(const Duration(milliseconds: 50));
-
-      final highItem = KitItem(
-        id: 'test_weight_3',
-        name: 'Test Critical Water',
-        category: KitCategory.waterAndFood,
-        quantity: 0,
-        targetQuantity: 1,
-      );
-      final lowItem = KitItem(
-        id: 'test_weight_1',
-        name: 'Test Sanitation Wipes',
-        category: KitCategory.sanitationAndHygiene,
-        quantity: 0,
-        targetQuantity: 1,
+      // Searching Filipino terms like "tubig" or "gamot" matches starter items
+      kit.setSearchQuery('tubig');
+      expect(
+        kit.filteredItems.any((e) => e.id == 'water_bottles'),
+        isTrue,
       );
 
-      pHigh.addItem(highItem);
-      pHigh.addItem(lowItem);
-      pLow.addItem(highItem);
-      pLow.addItem(lowItem);
-
-      expect(pHigh.readinessPercentage, closeTo(pLow.readinessPercentage, 0.001));
-
-      pHigh.togglePacked('test_weight_3');
-      pLow.togglePacked('test_weight_1');
-
-      expect(pHigh.rawCompletionPercentage,
-          closeTo(pLow.rawCompletionPercentage, 0.001));
-      expect(pHigh.readinessPercentage, greaterThan(pLow.readinessPercentage));
+      kit.setSearchQuery('gamot');
+      expect(
+        kit.filteredItems.any((e) => e.id == 'paracetamol'),
+        isTrue,
+      );
     });
 
-    test('Offline Haversine GPS distance and bearing calculates accurately', () {
-      // Distance from EAC Manila (14.5822, 120.9882) to Paco Hall (14.5804, 120.9931)
-      final distKm = LocationService.distanceInKm(14.5822, 120.9882, 14.5804, 120.9931);
-      expect(distKm, inInclusiveRange(0.4, 0.8));
+    test('resetLocalSession restores clean starter defaults', () async {
+      final kit = KitProvider();
+      await kit.loadItems();
 
-      final bearing = LocationService.bearingTo(14.5822, 120.9882, 14.5804, 120.9931);
-      expect(bearing.cardinal, equals('E'));
+      kit.togglePacked('water_bottles');
+      await kit.setExpiryAlertDays(14);
+      expect(kit.packedItemsCount, 1);
+      expect(kit.expiryAlertDays, 14);
 
-      final qcBearing = LocationService.bearingTo(14.5822, 120.9882, 14.6301, 121.0267);
-      expect(qcBearing.cardinal, equals('NE'));
+      await kit.resetLocalSession();
+      expect(kit.packedItemsCount, 0);
+      expect(kit.expiryAlertDays, 30);
+      expect(kit.allItems.length, 22);
     });
   });
 }

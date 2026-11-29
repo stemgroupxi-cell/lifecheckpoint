@@ -15,7 +15,7 @@ void main() {
     // App branding & Global SOS button
     expect(find.text('LifeCheckpoint'), findsOneWidget);
     expect(find.text('SOS'), findsOneWidget);
-    expect(find.text('Saved on device • Sign in to back up'), findsOneWidget);
+    expect(find.text('Saved on device • Sign in'), findsOneWidget);
 
     // 5 NavigationBar tabs in English
     expect(find.text('Home'), findsOneWidget);

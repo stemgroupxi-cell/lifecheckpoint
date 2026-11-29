@@ -4,7 +4,9 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../providers/auth_provider.dart';
+import '../providers/emergency_provider.dart';
 import '../providers/kit_provider.dart';
+import '../providers/monitoring_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/app_theme.dart';
 import '../widgets/privacy_notice_dialog.dart';
@@ -23,6 +25,11 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
   bool _isSubmitting = false;
   bool _acceptedPrivacy = false;
   bool _obscurePassword = true;
+  bool _loadingMembers = false;
+  bool _rotatingCode = false;
+  bool _leavingHousehold = false;
+  String? _loadedMembersHouseholdId;
+  List<Map<String, dynamic>> _members = [];
 
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
@@ -30,6 +37,142 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
   final _householdCtrl = TextEditingController();
   final _inviteCtrl = TextEditingController();
   final _joinCodeCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _maybeLoadHouseholdMembers();
+    });
+  }
+
+  Future<void> _maybeLoadHouseholdMembers({bool force = false}) async {
+    if (!mounted) return;
+    final auth = context.read<AuthProvider>();
+    if (!auth.isAuthenticated || auth.isAdmin) {
+      if (_members.isNotEmpty || _loadedMembersHouseholdId != null) {
+        setState(() {
+          _members = [];
+          _loadedMembersHouseholdId = null;
+        });
+      }
+      return;
+    }
+    if (!force &&
+        _loadedMembersHouseholdId == auth.householdId &&
+        _members.isNotEmpty) {
+      return;
+    }
+    if (_loadingMembers) return;
+    setState(() => _loadingMembers = true);
+    final res = await auth.fetchHouseholdMembers();
+    if (!mounted) return;
+    setState(() {
+      _loadingMembers = false;
+      if (res.ok) {
+        _members = res.members;
+        _loadedMembersHouseholdId = auth.householdId;
+      }
+    });
+  }
+
+  Future<void> _confirmRegenerateInviteCode(
+    AuthProvider auth,
+    bool isFil,
+  ) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          isFil ? 'Palitan ang Family Code?' : 'Rotate Family Invite Code?',
+        ),
+        content: Text(
+          isFil
+              ? 'Gagawa ito ng bagong 6-digit Family Code at hindi na gagana ang lumang code. Ang mga kasalukuyang miyembro ng pamilya ay mananatiling konektado.'
+              : 'This generates a new 6-character Family Invite Code and invalidates the old one. Existing household members remain connected.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(isFil ? 'Kanselahin' : 'Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(isFil ? 'Palitan ang Code' : 'Rotate Code'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _rotatingCode = true);
+    final res = await auth.regenerateInviteCode();
+    if (!mounted) return;
+    setState(() => _rotatingCode = false);
+    if (res.ok && res.inviteCode != null) {
+      _showSnack(
+        isFil
+            ? 'Bagong Family Code: ${res.inviteCode}'
+            : 'New Family Code generated: ${res.inviteCode}',
+      );
+    } else {
+      _showSnack(
+        res.error ??
+            (isFil ? 'Hindi mapalitan ang code.' : 'Could not rotate code.'),
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _confirmLeaveHousehold(AuthProvider auth, bool isFil) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          isFil ? 'Umalis sa Kasalukuyang Pamilya?' : 'Leave This Household?',
+        ),
+        content: Text(
+          isFil
+              ? 'Ililipat ang iyong account sa sariling bagong household na may bagong Family Code. Hindi mabubura ang datos ng ibang miyembro.'
+              : 'Your account will move into your own new solo household with a fresh Family Code. Other members\' shared household stays intact.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(isFil ? 'Kanselahin' : 'Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppTheme.dangerRed,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(isFil ? 'Umalis' : 'Leave Household'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _leavingHousehold = true);
+    final res = await auth.leaveHousehold();
+    if (!mounted) return;
+    setState(() => _leavingHousehold = false);
+    if (res.ok) {
+      _showSnack(
+        isFil
+            ? 'Lumipat ka na sa sariling household!'
+            : 'Moved to your own fresh household!',
+      );
+      _maybeLoadHouseholdMembers(force: true);
+    } else {
+      _showSnack(
+        res.error ??
+            (isFil
+                ? 'Hindi makaalis sa household.'
+                : 'Could not leave household.'),
+        isError: true,
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -52,29 +195,49 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
     );
   }
 
-  Future<void> _submitAuth(AuthProvider auth) async {
+  Future<void> _submitAuth(AuthProvider auth, bool isFil) async {
     final email = _emailCtrl.text.trim();
     final password = _passwordCtrl.text;
     final fullName = _nameCtrl.text.trim();
     if (_isRegisterMode && fullName.isEmpty) {
-      _showSnack('Please enter your full name.', isError: true);
+      _showSnack(
+        isFil ? 'Ilagay ang iyong buong pangalan.' : 'Please enter your full name.',
+        isError: true,
+      );
       return;
     }
     if (email.isEmpty || password.isEmpty) {
-      _showSnack('Please enter your email and password.', isError: true);
+      _showSnack(
+        isFil
+            ? 'Ilagay ang iyong email at password.'
+            : 'Please enter your email and password.',
+        isError: true,
+      );
       return;
     }
     if (!email.contains('@') || !email.contains('.')) {
-      _showSnack('Please enter a valid email address.', isError: true);
+      _showSnack(
+        isFil
+            ? 'Maglagay ng wastong email address.'
+            : 'Please enter a valid email address.',
+        isError: true,
+      );
       return;
     }
     if (_isRegisterMode && password.length < 6) {
-      _showSnack('Password must be at least 6 characters.', isError: true);
+      _showSnack(
+        isFil
+            ? 'Ang password ay dapat hindi bababa sa 6 na karakter.'
+            : 'Password must be at least 6 characters.',
+        isError: true,
+      );
       return;
     }
     if (_isRegisterMode && !_acceptedPrivacy) {
       _showSnack(
-        'Please review and accept the RA 10173 Data Privacy Notice first.',
+        isFil
+            ? 'Paki-suri at sang-ayunan muna ang RA 10173 Data Privacy Notice.'
+            : 'Please review and accept the RA 10173 Data Privacy Notice first.',
         isError: true,
       );
       return;
@@ -97,6 +260,10 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
     setState(() => _isSubmitting = false);
 
     if (res.ok) {
+      final monitoring = context.read<MonitoringProvider>();
+      if (monitoring.liveAlertsEnabled) {
+        monitoring.ensureWebPushSubscribed();
+      }
       if (auth.isAdmin) {
         _showSnack('Signed in as Admin! Opening Admin Portal...');
         Navigator.popUntil(context, (route) => route.isFirst);
@@ -105,17 +272,26 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
         _showSnack(
           _isRegisterMode
               ? (code != null && code.isNotEmpty
-                  ? 'Account created & synced! Family Code: $code'
-                  : 'Account created and synced with your family!')
-              : 'Signed in and synced!',
+                  ? (isFil
+                      ? 'Nagawa at na-sync ang account! Family Code: $code'
+                      : 'Account created & synced! Family Code: $code')
+                  : (isFil
+                      ? 'Nagawa at na-sync ang account sa iyong pamilya!'
+                      : 'Account created and synced with your family!'))
+              : (isFil ? 'Naka-sign in at na-sync na!' : 'Signed in and synced!'),
         );
         if (Navigator.canPop(context)) {
           Navigator.pop(context, true);
+        } else {
+          _maybeLoadHouseholdMembers(force: true);
         }
       }
     } else {
       _showSnack(
-        res.error ?? 'Sign in failed. Please check your email and password.',
+        res.error ??
+            (isFil
+                ? 'Hindi nakapag-sign in. Suriin ang iyong email at password.'
+                : 'Sign in failed. Please check your email and password.'),
         isError: true,
       );
     }
@@ -488,14 +664,142 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                         final code = auth.inviteCode ?? '';
                         if (code.isNotEmpty) {
                           Clipboard.setData(ClipboardData(text: code));
-                          _showSnack('Family code $code copied!');
+                          _showSnack(
+                            isFil
+                                ? 'Nakopya ang Family Code: $code!'
+                                : 'Family code $code copied!',
+                          );
                         }
                       },
+                    ),
+                    const SizedBox(width: 6),
+                    IconButton.outlined(
+                      icon: _rotatingCode
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded),
+                      tooltip: isFil
+                          ? 'Palitan ang Invite Code'
+                          : 'Rotate Invite Code',
+                      onPressed: _rotatingCode
+                          ? null
+                          : () => _confirmRegenerateInviteCode(auth, isFil),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 14),
+              // Household Members List & Leave Household Control
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      isFil
+                          ? 'Mga Miyembro sa Household (${_members.isEmpty ? 1 : _members.length})'
+                          : 'Household Members (${_members.isEmpty ? 1 : _members.length})',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: headingColor,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: _loadingMembers
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded, size: 17),
+                    tooltip: isFil ? 'I-refresh ang miyembro' : 'Refresh members',
+                    onPressed: _loadingMembers
+                        ? null
+                        : () => _maybeLoadHouseholdMembers(force: true),
+                  ),
+                ],
+              ),
+              if (_members.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppTheme.darkElevated : AppTheme.surfaceBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                    ),
+                  ),
+                  child: Column(
+                    children: _members.map((m) {
+                      final isMe = m['isCurrentUser'] == true;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Icon(
+                              isMe
+                                  ? Icons.person_rounded
+                                  : Icons.person_outline_rounded,
+                              size: 17,
+                              color: isMe ? accentNavy : subtleText,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '${m['fullName'] ?? 'Member'}${isMe ? (isFil ? ' (Ikaw)' : ' (You)') : ''}',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight:
+                                      isMe ? FontWeight.w700 : FontWeight.w500,
+                                  color: headingColor,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              (m['email'] ?? '').toString(),
+                              style: TextStyle(fontSize: 11.5, color: subtleText),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              if (_members.length > 1) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.warningAmber,
+                      side: BorderSide(
+                        color: AppTheme.warningAmber.withAlpha(150),
+                      ),
+                    ),
+                    icon: _leavingHousehold
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.exit_to_app_rounded, size: 18),
+                    label: Text(
+                      isFil
+                          ? 'Umalis sa Household na Ito'
+                          : 'Leave This Household',
+                    ),
+                    onPressed: _leavingHousehold
+                        ? null
+                        : () => _confirmLeaveHousehold(auth, isFil),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               Row(
                 children: [
                   Expanded(
@@ -514,10 +818,19 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                     onPressed: () async {
                       if (_joinCodeCtrl.text.trim().isEmpty) return;
                       final res = await auth.joinHousehold(_joinCodeCtrl.text);
+                      if (res.ok) {
+                        _joinCodeCtrl.clear();
+                        _maybeLoadHouseholdMembers(force: true);
+                      }
                       _showSnack(
                         res.ok
-                            ? 'Joined household and synced supplies!'
-                            : (res.error ?? 'Invalid family code.'),
+                            ? (isFil
+                                ? 'Sumali sa pamilya at na-sync ang Go-Bag!'
+                                : 'Joined household and synced supplies!')
+                            : (res.error ??
+                                (isFil
+                                    ? 'Hindi wastong Family Code.'
+                                    : 'Invalid family code.')),
                         isError: !res.ok,
                       );
                     },
@@ -660,7 +973,9 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
               controller: _passwordCtrl,
               obscureText: _obscurePassword,
               onSubmitted: (_) {
-                if (!_isRegisterMode && !_isSubmitting) _submitAuth(auth);
+                if (!_isRegisterMode && !_isSubmitting) {
+                  _submitAuth(auth, isFil);
+                }
               },
               decoration: InputDecoration(
                 labelText: isFil
@@ -766,7 +1081,8 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
             SizedBox(
               width: double.infinity,
               child: FilledButton(
-                onPressed: _isSubmitting ? null : () => _submitAuth(auth),
+                onPressed:
+                    _isSubmitting ? null : () => _submitAuth(auth, isFil),
                 child: Text(
                   _isSubmitting
                       ? (isFil ? 'Sandali lang...' : 'Please wait...')
@@ -961,7 +1277,11 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
 
     if (confirmed == true && mounted) {
       final kit = context.read<KitProvider>();
+      final emergency = context.read<EmergencyProvider>();
+      final monitoring = context.read<MonitoringProvider>();
       await auth.logout();
+      await emergency.resetLocalSession();
+      await monitoring.clearLocalSafetyLog();
       final prefs = await SharedPreferences.getInstance();
       await prefs.clear();
       await kit.loadItems();

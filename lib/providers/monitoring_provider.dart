@@ -154,6 +154,119 @@ class DrrmAdvisory {
   }
 }
 
+class FloodCorridor {
+  final String id;
+  final String corridor;
+  final String district;
+  final String nearestShelter;
+  final String status; // 'passable' | 'gutter_deep' | 'knee_deep' | 'impassable'
+  final String notes;
+  final String updatedBy;
+  final DateTime? updatedAt;
+
+  const FloodCorridor({
+    required this.id,
+    required this.corridor,
+    required this.district,
+    required this.nearestShelter,
+    this.status = 'passable',
+    this.notes = '',
+    this.updatedBy = 'Manila DRRMO',
+    this.updatedAt,
+  });
+
+  bool get isFlooded => status != 'passable';
+  bool get isSevere => status == 'knee_deep' || status == 'impassable';
+
+  String localizedStatusLabel(bool isFil) {
+    switch (status) {
+      case 'gutter_deep':
+        return isFil ? 'Hanggang Gutter' : 'Gutter-Deep';
+      case 'knee_deep':
+        return isFil ? 'Hanggang Tuhod' : 'Knee-Deep';
+      case 'impassable':
+        return isFil ? 'Hindi Madaanan' : 'Not Passable';
+      default:
+        return isFil ? 'Madaanan' : 'Passable';
+    }
+  }
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'corridor': corridor,
+        'district': district,
+        'nearestShelter': nearestShelter,
+        'status': status,
+        'notes': notes,
+        'updatedBy': updatedBy,
+        if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
+      };
+
+  factory FloodCorridor.fromMap(Map<String, dynamic> map) {
+    final raw = (map['status'] ?? 'passable').toString().toLowerCase();
+    final safeStatus = (raw == 'gutter_deep' ||
+            raw == 'knee_deep' ||
+            raw == 'impassable')
+        ? raw
+        : 'passable';
+    return FloodCorridor(
+      id: (map['id'] ?? '').toString(),
+      corridor: (map['corridor'] ?? '').toString(),
+      district: (map['district'] ?? '').toString(),
+      nearestShelter: (map['nearestShelter'] ?? '').toString(),
+      status: safeStatus,
+      notes: (map['notes'] ?? '').toString(),
+      updatedBy: (map['updatedBy'] ?? 'Manila DRRMO').toString(),
+      updatedAt: map['updatedAt'] != null
+          ? DateTime.tryParse(map['updatedAt'].toString())
+          : null,
+    );
+  }
+}
+
+List<FloodCorridor> getDefaultManilaFloodCorridors() => const [
+      FloodCorridor(
+        id: 'manila_espana_dapitan',
+        corridor: 'España Blvd & Dapitan St.',
+        district: 'Sampaloc',
+        nearestShelter: 'Dapitan Sports Complex',
+        status: 'passable',
+        notes: 'All lanes passable to all types of vehicles.',
+      ),
+      FloodCorridor(
+        id: 'manila_taft_un_quirino',
+        corridor: 'Taft Ave., UN Ave. & Quirino Ave.',
+        district: 'Ermita / Malate',
+        nearestShelter: 'Rizal Memorial / Paraiso Complex',
+        status: 'passable',
+        notes: 'Roadway clear and passable.',
+      ),
+      FloodCorridor(
+        id: 'manila_pedro_gil_paco',
+        corridor: 'Pedro Gil, Quirino & San Andres',
+        district: 'Paco / San Andres',
+        nearestShelter: 'Paco Arena / San Andres Complex',
+        status: 'passable',
+        notes: 'Normal drainage flow.',
+      ),
+      FloodCorridor(
+        id: 'manila_rizal_delpan_tondo',
+        corridor: 'Rizal Ave., Delpan & Gagalangin',
+        district: 'Tondo / San Nicolas',
+        nearestShelter: 'Delpan / Patricia Sports Complex',
+        status: 'passable',
+        notes: 'Passable to all vehicles.',
+      ),
+      FloodCorridor(
+        id: 'manila_baseco_roxas',
+        corridor: 'Baseco Compound & Roxas Blvd.',
+        district: 'Port Area',
+        nearestShelter: 'Baseco Evacuation Center',
+        status: 'passable',
+        notes: 'Coastal monitoring normal.',
+      ),
+    ];
+
 class MonitoringProvider extends ChangeNotifier {
   static const String _cacheKey = 'lifecheckpoint_monitoring_cache_v1';
   static const String _checkInLogKey = 'lifecheckpoint_safety_log_v1';
@@ -167,6 +280,7 @@ class MonitoringProvider extends ChangeNotifier {
   WeatherSnapshot? _weather;
   List<SeismicEvent> _earthquakes = [];
   List<DrrmAdvisory> _advisories = [];
+  List<FloodCorridor> _floodCorridors = getDefaultManilaFloodCorridors();
   List<Map<String, String>> _safetyLog = [];
   double _lastLat = 14.5822;
   double _lastLng = 120.9882;
@@ -181,6 +295,7 @@ class MonitoringProvider extends ChangeNotifier {
   Future<Map<String, dynamic>?> Function(double lat, double lng)?
       telemetryProxyFetcher;
   Future<List<Map<String, dynamic>>> Function()? advisoriesFetcher;
+  Future<List<Map<String, dynamic>>> Function()? floodCorridorsFetcher;
   Future<String?> Function()? pushPublicKeyFetcher;
   Future<bool> Function(Map<String, dynamic> sub)? pushSubscriber;
   Future<bool> Function(String endpoint)? pushUnsubscriber;
@@ -197,6 +312,7 @@ class MonitoringProvider extends ChangeNotifier {
   WeatherSnapshot? get weather => _weather;
   List<SeismicEvent> get earthquakes => List.unmodifiable(_earthquakes);
   List<DrrmAdvisory> get advisories => List.unmodifiable(_advisories);
+  List<FloodCorridor> get floodCorridors => List.unmodifiable(_floodCorridors);
   List<Map<String, String>> get safetyLog => List.unmodifiable(_safetyLog);
 
   bool get browserNotificationsSupported =>
@@ -313,17 +429,22 @@ class MonitoringProvider extends ChangeNotifier {
       _weather != null && _weather!.apparentTemperatureC >= 42.0;
 
   bool get isFloodRiskElevated {
+    if (_floodCorridors.any((c) => c.isFlooded)) return true;
     if (_weather == null) return false;
     return _weather!.precipitationMm >= 5.0 ||
         _weather!.rainExpected6hMm >= 15.0 ||
         _weather!.rainChance6hPct >= 75;
   }
 
+  bool get hasImpassableCorridor =>
+      _floodCorridors.any((c) => c.status == 'impassable');
+
   bool get isHazardActive {
     if (_advisories
         .any((a) => a.severity == 'critical' || a.severity == 'warning')) {
       return true;
     }
+    if (hasImpassableCorridor) return true;
     if (_weather != null &&
         (_weather!.windSpeedKmh >= 60 ||
             _weather!.precipitationMm >= 15 ||
@@ -344,6 +465,11 @@ class MonitoringProvider extends ChangeNotifier {
       return isFil
           ? 'Opisyal na Babala (Manila DRRMO)'
           : 'Official Manila DRRMO Warning';
+    }
+    if (hasImpassableCorridor) {
+      return isFil
+          ? 'May Bahang Kalsada sa Maynila (Hindi Madaanan)'
+          : 'Flooded Manila Corridor — Not Passable';
     }
     if (_weather != null &&
         (_weather!.windSpeedKmh >= 60 || _weather!.precipitationMm >= 15)) {
@@ -369,6 +495,7 @@ class MonitoringProvider extends ChangeNotifier {
     if (_advisories.any((a) => a.severity == 'warning')) {
       return 'MANILA DRRMO WARNING';
     }
+    if (hasImpassableCorridor) return 'FLOODED CORRIDOR ALERT';
     if (_weather != null &&
         (_weather!.windSpeedKmh >= 60 || _weather!.precipitationMm >= 15)) {
       return 'ELEVATED WEATHER ADVISORY';
@@ -396,6 +523,13 @@ class MonitoringProvider extends ChangeNotifier {
         if (map['advisories'] is List) {
           _advisories = (map['advisories'] as List<dynamic>)
               .map((e) => DrrmAdvisory.fromMap(Map<String, dynamic>.from(e)))
+              .toList();
+        }
+        if (map['floodCorridors'] is List &&
+            (map['floodCorridors'] as List).isNotEmpty) {
+          _floodCorridors = (map['floodCorridors'] as List<dynamic>)
+              .whereType<Map>()
+              .map((e) => FloodCorridor.fromMap(Map<String, dynamic>.from(e)))
               .toList();
         }
       }
@@ -428,8 +562,9 @@ class MonitoringProvider extends ChangeNotifier {
 
     bool anySuccess = false;
 
-    // 0. Fetch active official Manila DRRMO advisories immediately
+    // 0. Fetch active official Manila DRRMO advisories & flood corridors immediately
     await refreshAdvisoriesOnly(notify: false);
+    await refreshFloodCorridors(notify: false);
 
     // 1. Try low-bandwidth cached backend proxy first when configured
     if (telemetryProxyFetcher != null) {
@@ -631,6 +766,18 @@ class MonitoringProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> refreshFloodCorridors({bool notify = true}) async {
+    if (floodCorridorsFetcher == null) return;
+    try {
+      final raw = await floodCorridorsFetcher!();
+      if (raw.isNotEmpty) {
+        _floodCorridors = raw.map(FloodCorridor.fromMap).toList();
+        await _saveCache();
+        if (notify) notifyListeners();
+      }
+    } catch (_) {}
+  }
+
   Future<void> _saveCache() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -639,6 +786,7 @@ class MonitoringProvider extends ChangeNotifier {
         'weather': _weather?.toMap(),
         'earthquakes': _earthquakes.map((e) => e.toMap()).toList(),
         'advisories': _advisories.map((a) => a.toMap()).toList(),
+        'floodCorridors': _floodCorridors.map((f) => f.toMap()).toList(),
       });
       await prefs.setString(_cacheKey, payload);
     } catch (_) {}

@@ -89,11 +89,43 @@ export interface EvacuationCenterRecord {
   contactPerson: string;
   contactNumber: string;
   capacityPeople: number;
+  currentOccupancy: number;
   isOpen: boolean;
   facilities: string;
   isOfficial: boolean;
   createdByHouseholdId?: string | null;
   updatedAt?: string;
+}
+
+export type FloodCorridorStatus =
+  | 'passable'
+  | 'gutter_deep'
+  | 'knee_deep'
+  | 'impassable';
+
+export interface FloodCorridorRecord {
+  id: string;
+  corridor: string;
+  district: string;
+  nearestShelter: string;
+  status: FloodCorridorStatus;
+  notes: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface HouseholdMemberInfo {
+  id: string;
+  fullName: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+}
+
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  retryAfterSeconds: number;
 }
 
 export interface TelemetryCacheRecord {
@@ -178,4 +210,5 @@ export interface AdminOverviewData {
   recentCheckins: AdminCheckinItem[];
   shelters: EvacuationCenterRecord[];
   advisories: DrrmAdvisoryRecord[];
+  floodCorridors: FloodCorridorRecord[];
 }
