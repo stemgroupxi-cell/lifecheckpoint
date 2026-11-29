@@ -381,6 +381,169 @@
       }
     };
 
+    // True Background W3C Web Push (VAPID) subscription bridge
+    window.__lcSubscribeWebPush = async function (vapidPublicKey) {
+      try {
+        if (!vapidPublicKey || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+          return '';
+        }
+        var reg = await navigator.serviceWorker.ready;
+        if (!reg || !reg.pushManager) return '';
+
+        var pad = '='.repeat((4 - (vapidPublicKey.length % 4)) % 4);
+        var b64 = (vapidPublicKey + pad).replace(/-/g, '+').replace(/_/g, '/');
+        var raw = window.atob(b64);
+        var appKey = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) appKey[i] = raw.charCodeAt(i);
+
+        var sub = await reg.pushManager.getSubscription();
+        if (sub && sub.options && sub.options.applicationServerKey) {
+          var existingKey = new Uint8Array(sub.options.applicationServerKey);
+          var same = existingKey.length === appKey.length;
+          for (var j = 0; same && j < appKey.length; j++) {
+            if (existingKey[j] !== appKey[j]) same = false;
+          }
+          if (!same) {
+            await sub.unsubscribe().catch(function () {});
+            sub = null;
+          }
+        }
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: appKey,
+          });
+        }
+        return sub ? JSON.stringify(sub.toJSON()) : '';
+      } catch (e) {
+        return '';
+      }
+    };
+
+    window.__lcUnsubscribeWebPush = async function () {
+      try {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) return '';
+        var reg = await navigator.serviceWorker.ready;
+        if (!reg || !reg.pushManager) return '';
+        var sub = await reg.pushManager.getSubscription();
+        if (!sub) return '';
+        var ep = sub.endpoint || '';
+        await sub.unsubscribe().catch(function () {});
+        return ep;
+      } catch (e) {
+        return '';
+      }
+    };
+
+    // Real Rear Camera LED Flashlight Torch (Android Chrome ImageCapture torch constraint)
+    window.__lcTorchStream = null;
+    window.__lcTorchTrack = null;
+    window.__lcStopCameraTorch = function () {
+      try {
+        if (window.__lcTorchTrack) {
+          try {
+            if (window.__lcTorchTrack.readyState === 'live' && window.__lcTorchTrack.applyConstraints) {
+              window.__lcTorchTrack.applyConstraints({ advanced: [{ torch: false }] }).catch(function () {});
+            }
+          } catch (_) {}
+          window.__lcTorchTrack = null;
+        }
+        if (window.__lcTorchStream) {
+          window.__lcTorchStream.getTracks().forEach(function (t) {
+            try { t.stop(); } catch (_) {}
+          });
+          window.__lcTorchStream = null;
+        }
+      } catch (e) {}
+    };
+
+    window.__lcSetCameraTorch = async function (enabled, keepStream) {
+      try {
+        if (!enabled) {
+          if (window.__lcTorchTrack && window.__lcTorchTrack.readyState === 'live') {
+            try {
+              await window.__lcTorchTrack.applyConstraints({ advanced: [{ torch: false }] });
+            } catch (_) {}
+            if (!keepStream) window.__lcStopCameraTorch();
+            return true;
+          }
+          if (!keepStream) window.__lcStopCameraTorch();
+          return false;
+        }
+
+        if (!window.__lcTorchTrack || window.__lcTorchTrack.readyState !== 'live') {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            return false;
+          }
+          var stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' } },
+            audio: false,
+          });
+          var tracks = stream.getVideoTracks();
+          var track = tracks && tracks.length > 0 ? tracks[0] : null;
+          if (!track) {
+            stream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+            return false;
+          }
+          var caps = track.getCapabilities ? track.getCapabilities() : null;
+          if (!caps || !caps.torch) {
+            stream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+            return false;
+          }
+          window.__lcTorchStream = stream;
+          window.__lcTorchTrack = track;
+        }
+        await window.__lcTorchTrack.applyConstraints({ advanced: [{ torch: true }] });
+        return true;
+      } catch (e) {
+        window.__lcStopCameraTorch();
+        return false;
+      }
+    };
+
+    // 1-Tap Printable / Save-as-PDF Family Emergency Card (same-origin hidden iframe print)
+    window.__lcPrintHtmlDocument = function (html) {
+      try {
+        var iframe = document.createElement('iframe');
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        iframe.style.visibility = 'hidden';
+        document.body.appendChild(iframe);
+        var win = iframe.contentWindow;
+        var doc = win && win.document;
+        if (!doc) {
+          iframe.remove();
+          return false;
+        }
+        doc.open();
+        doc.write(html);
+        doc.close();
+        var cleaned = false;
+        function cleanup() {
+          if (cleaned) return;
+          cleaned = true;
+          setTimeout(function () {
+            try { iframe.remove(); } catch (_) {}
+          }, 1500);
+        }
+        win.onafterprint = cleanup;
+        setTimeout(function () {
+          try {
+            win.focus();
+            win.print();
+          } catch (_) {}
+          setTimeout(cleanup, 60000);
+        }, 180);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    };
+
     window.addEventListener('flutter-first-frame', function () {
       var splash = document.getElementById('lc-splash');
       if (splash) {

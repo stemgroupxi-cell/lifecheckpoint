@@ -90,6 +90,7 @@ export async function ensureSchema(): Promise<SqlClient> {
         const check = await sql`
           SELECT
             to_regclass('public.drrm_advisories') AS ready,
+            to_regclass('public.push_subscriptions') AS has_push_tables,
             EXISTS (
               SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public'
@@ -99,15 +100,20 @@ export async function ensureSchema(): Promise<SqlClient> {
         `;
         if (!check[0]?.ready) {
           await runBootstrap(sql);
-        } else if (!check[0]?.has_auth_hardening_cols) {
-          await sql`
-            ALTER TABLE users
-              ADD COLUMN IF NOT EXISTS password_reset_code_hash TEXT NULL,
-              ADD COLUMN IF NOT EXISTS password_reset_expires_at TIMESTAMPTZ NULL,
-              ADD COLUMN IF NOT EXISTS password_reset_attempts INTEGER NOT NULL DEFAULT 0,
-              ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ NULL,
-              ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1
-          `;
+        } else {
+          if (!check[0]?.has_auth_hardening_cols) {
+            await sql`
+              ALTER TABLE users
+                ADD COLUMN IF NOT EXISTS password_reset_code_hash TEXT NULL,
+                ADD COLUMN IF NOT EXISTS password_reset_expires_at TIMESTAMPTZ NULL,
+                ADD COLUMN IF NOT EXISTS password_reset_attempts INTEGER NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ NULL,
+                ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1
+            `;
+          }
+          if (!check[0]?.has_push_tables) {
+            await ensurePushTables(sql);
+          }
         }
         schemaVerified = true;
         lastHealthyAt = Date.now();
@@ -122,6 +128,33 @@ export async function ensureSchema(): Promise<SqlClient> {
     lastHealthyAt = Date.now();
   }
   return sql;
+}
+
+async function ensurePushTables(sql: SqlClient): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS push_vapid_keys (
+      id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+      public_key TEXT NOT NULL,
+      private_key TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      endpoint TEXT PRIMARY KEY,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_id UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+
+  await sql`ALTER TABLE push_vapid_keys ENABLE ROW LEVEL SECURITY`;
+  await sql`ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY`;
+  await sql`REVOKE ALL ON TABLE push_vapid_keys FROM anon, authenticated`.catch(() => {});
+  await sql`REVOKE ALL ON TABLE push_subscriptions FROM anon, authenticated`.catch(() => {});
 }
 
 async function runBootstrap(sql: SqlClient): Promise<void> {
@@ -265,6 +298,8 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `;
+
+  await ensurePushTables(sql);
 
   await sql`
     INSERT INTO evacuation_centers (

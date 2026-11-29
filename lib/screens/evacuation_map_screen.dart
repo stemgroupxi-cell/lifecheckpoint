@@ -61,6 +61,31 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
     bool isFil,
   ) async {
     if (_isDownloadingMap) return;
+    final emergency = context.read<EmergencyProvider>();
+    final userPoint = LatLng(emergency.userLat, emergency.userLng);
+    final openShelters = emergency.allEvacuationCenters
+        .where(
+          (c) =>
+              c.facilityType == FacilityType.evacuationShelter && c.isOpen,
+        )
+        .toList()
+      ..sort(
+        (a, b) => LocationService.distanceInKm(
+          userPoint.latitude,
+          userPoint.longitude,
+          a.latitude,
+          a.longitude,
+        ).compareTo(
+          LocationService.distanceInKm(
+            userPoint.latitude,
+            userPoint.longitude,
+            b.latitude,
+            b.longitude,
+          ),
+        ),
+      );
+    final topShelters = openShelters.take(3).toList();
+
     setState(() {
       _isDownloadingMap = true;
       _mapDownloadDone = 0;
@@ -76,6 +101,30 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
       },
     );
     if (!mounted) return;
+
+    // Also pre-cache real street walking/evacuation routes to the top 3 nearest open Manila shelters
+    int cachedRoutes = 0;
+    for (int i = 0; i < topShelters.length; i++) {
+      if (!mounted) break;
+      final shelter = topShelters[i];
+      final dest = LatLng(shelter.latitude, shelter.longitude);
+      final route = await ManilaRouteService.getStreetRoute(
+        from: userPoint,
+        to: dest,
+      );
+      if (route != null && route.isStreetRoute) {
+        cachedRoutes++;
+        final key = ManilaRouteService.buildCacheKey(userPoint, dest);
+        if (mounted && _activeRouteKey == key && _activeStreetRoute == null) {
+          setState(() => _activeStreetRoute = route);
+        }
+      }
+      if (i + 1 < topShelters.length) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+    }
+
+    if (!mounted) return;
     final count = await getCachedMapTileCount();
     if (!mounted) return;
     setState(() {
@@ -84,14 +133,20 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
     });
     if (context.mounted) {
       final ok = _cachedTileCount >= 20;
+      final routeSummaryEn = cachedRoutes > 0
+          ? ' + $cachedRoutes shelter street routes'
+          : '';
+      final routeSummaryFil = cachedRoutes > 0
+          ? ' + $cachedRoutes ruta sa shelter'
+          : '';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: ok ? AppTheme.safeGreen : AppTheme.warningAmber,
           content: Text(
             ok
                 ? (isFil
-                    ? 'Handa na offline ang mapa ng Lungsod ng Maynila ($_cachedTileCount tiles)!'
-                    : 'City of Manila offline map ready ($_cachedTileCount tiles cached)!')
+                    ? 'Handa na offline ang mapa ng Lungsod ng Maynila ($_cachedTileCount tiles$routeSummaryFil)!'
+                    : 'City of Manila offline map ready ($_cachedTileCount tiles$routeSummaryEn cached)!')
                 : (isFil
                     ? 'Hindi ma-download ang mapa ngayon. Suriin ang iyong internet connection.'
                     : 'Could not cache map tiles right now. Check your internet connection.'),

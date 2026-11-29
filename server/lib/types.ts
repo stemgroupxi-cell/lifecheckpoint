@@ -149,6 +149,20 @@ export interface AdminCheckinItem extends SafetyCheckinRecord {
   householdName: string;
 }
 
+export interface VapidKeyPair {
+  publicKey: string;
+  privateKey: string;
+}
+
+export interface PushSubscriptionRecord {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AdminOverviewData {
   counts: {
     households: number;

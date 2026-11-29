@@ -9,6 +9,9 @@ import '../providers/emergency_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/app_strings.dart';
 import '../utils/app_theme.dart';
+import '../utils/csv_download.dart';
+import '../utils/location_service.dart';
+import '../utils/pwa_bridge.dart';
 import '../widgets/responsive_container.dart';
 
 class EmergencyPlanScreen extends StatefulWidget {
@@ -167,6 +170,300 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Emergency Plan copied to clipboard')),
     );
+  }
+
+  String _escapeHtml(String raw) {
+    return raw
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+  }
+
+  String _buildPrintableEmergencyCardHtml(
+    EmergencyProvider emergency,
+    bool isFil,
+  ) {
+    final household = _escapeHtml(
+      _householdCtrl.text.trim().isEmpty
+          ? 'My Household'
+          : _householdCtrl.text.trim(),
+    );
+    final address = _escapeHtml(
+      _addressCtrl.text.trim().isEmpty ? 'City of Manila' : _addressCtrl.text.trim(),
+    );
+    final goBag = _escapeHtml(
+      _goBagLocCtrl.text.trim().isEmpty ? 'Not specified' : _goBagLocCtrl.text.trim(),
+    );
+    final primaryMeet = _escapeHtml(
+      _primaryMeetCtrl.text.trim().isEmpty
+          ? 'Not specified'
+          : _primaryMeetCtrl.text.trim(),
+    );
+    final secondarySite = _escapeHtml(
+      _secondarySiteCtrl.text.trim().isEmpty
+          ? 'Nearest City of Manila Evacuation Center'
+          : _secondarySiteCtrl.text.trim(),
+    );
+    final breaker = _escapeHtml(
+      _breakerCtrl.text.trim().isEmpty ? 'Not specified' : _breakerCtrl.text.trim(),
+    );
+    final lpg = _escapeHtml(
+      _lpgCtrl.text.trim().isEmpty ? 'Not specified' : _lpgCtrl.text.trim(),
+    );
+    final water = _escapeHtml(
+      _waterCtrl.text.trim().isEmpty ? 'Not specified' : _waterCtrl.text.trim(),
+    );
+
+    final membersHtml = _members.isEmpty
+        ? '<p class="muted">${isFil ? 'Wala pang naitalang miyembro ng pamilya.' : 'No family medical profiles added yet.'}</p>'
+        : '''
+<table>
+  <thead>
+    <tr>
+      <th>${isFil ? 'Miyembro' : 'Member'}</th>
+      <th>${isFil ? 'Edad / Papel' : 'Role / Age'}</th>
+      <th>${isFil ? 'Dugo' : 'Blood'}</th>
+      <th>${isFil ? 'Kondisyong Medikal / Gamot' : 'Medical Notes & Medications'}</th>
+    </tr>
+  </thead>
+  <tbody>
+    ${_members.map((m) => '<tr><td><strong>${_escapeHtml(m.name)}</strong></td><td>${_escapeHtml(m.roleOrAge)}</td><td><span class="blood">${_escapeHtml(m.bloodType)}</span></td><td>${_escapeHtml(m.medicalConditions)}</td></tr>').join('\n')}
+  </tbody>
+</table>''';
+
+    final contacts = emergency.personalContacts;
+    final contactsHtml = contacts.isEmpty
+        ? ''
+        : '''
+<section class="card">
+  <h2>${isFil ? 'Personal na Emergency Contacts' : 'Personal Emergency Contacts'}</h2>
+  <ul>
+    ${contacts.take(6).map((c) => '<li><strong>${_escapeHtml(c.name)}</strong>${c.agencyOrRelationship.isNotEmpty ? ' (${_escapeHtml(c.agencyOrRelationship)})' : ''}: <span class="mono">${_escapeHtml(c.phoneNumber)}</span></li>').join('\n')}
+  </ul>
+</section>''';
+
+    final nearestShelters = emergency.allEvacuationCenters
+        .where(
+          (c) => c.facilityType == FacilityType.evacuationShelter && c.isOpen,
+        )
+        .toList()
+      ..sort(
+        (a, b) => LocationService.distanceInKm(
+          emergency.userLat,
+          emergency.userLng,
+          a.latitude,
+          a.longitude,
+        ).compareTo(
+          LocationService.distanceInKm(
+            emergency.userLat,
+            emergency.userLng,
+            b.latitude,
+            b.longitude,
+          ),
+        ),
+      );
+    final sheltersHtml = nearestShelters.take(3).map((s) {
+      final km = LocationService.distanceInKm(
+        emergency.userLat,
+        emergency.userLng,
+        s.latitude,
+        s.longitude,
+      ).toStringAsFixed(1);
+      return '<li><strong>${_escapeHtml(s.name)}</strong> ($km km) — ${_escapeHtml(s.address)} • ${_escapeHtml(s.contactNumber)}</li>';
+    }).join('\n');
+
+    final now = DateTime.now();
+    final generatedDate =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+    return '''<!DOCTYPE html>
+<html lang="${isFil ? 'tl' : 'en'}">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LifeCheckpoint ICE Card — $household</title>
+<style>
+  @page { size: auto; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    color: #0F172A;
+    background: #FFFFFF;
+    margin: 0;
+    padding: 18px;
+    line-height: 1.4;
+    font-size: 13px;
+  }
+  .sheet { max-width: 780px; margin: 0 auto; border: 2px solid #0F294A; border-radius: 12px; overflow: hidden; }
+  .banner {
+    background: #B91C1C;
+    color: #FFFFFF;
+    padding: 14px 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .banner h1 { margin: 0; font-size: 18px; letter-spacing: 0.4px; }
+  .banner .sub { font-size: 12px; opacity: 0.92; margin-top: 2px; }
+  .badge {
+    background: rgba(255,255,255,0.18);
+    border: 1px solid rgba(255,255,255,0.45);
+    padding: 5px 10px;
+    border-radius: 8px;
+    font-weight: 700;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .content { padding: 16px 18px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    border: 1px solid #CBD5E1;
+    border-radius: 9px;
+    padding: 11px 13px;
+    margin-bottom: 12px;
+    break-inside: avoid;
+  }
+  .grid .card { margin-bottom: 0; }
+  h2 {
+    margin: 0 0 8px;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #0F294A;
+    border-bottom: 1px solid #E2E8F0;
+    padding-bottom: 4px;
+  }
+  .row { margin-bottom: 5px; }
+  .label { font-weight: 700; color: #334155; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin-bottom: 4px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { border: 1px solid #CBD5E1; padding: 6px 8px; text-align: left; }
+  th { background: #F1F5F9; color: #0F294A; font-weight: 700; }
+  .blood {
+    display: inline-block;
+    background: #FEE2E2;
+    color: #B91C1C;
+    border: 1px solid #FCA5A5;
+    border-radius: 5px;
+    padding: 1px 6px;
+    font-weight: 800;
+  }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; }
+  .muted { color: #64748B; margin: 0; }
+  .footer {
+    background: #F8FAFC;
+    border-top: 1px solid #E2E8F0;
+    padding: 9px 18px;
+    font-size: 11px;
+    color: #475569;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  @media print {
+    body { padding: 0; }
+    .banner { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .blood, th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <div class="banner">
+    <div>
+      <h1>${isFil ? 'IN CASE OF EMERGENCY (ICE) — PLANO NG PAMILYA' : 'IN CASE OF EMERGENCY (ICE) — FAMILY EMERGENCY CARD'}</h1>
+      <div class="sub">$household • $address</div>
+    </div>
+    <div class="badge">City of Manila • LifeCheckpoint</div>
+  </div>
+  <div class="content">
+    <div class="grid">
+      <section class="card">
+        <h2>${isFil ? 'Tagpuan at Go-Bag' : 'Assembly & Go-Bag Plan'}</h2>
+        <div class="row"><span class="label">${isFil ? 'Go-Bag Location:' : 'Go-Bag Location:'}</span> $goBag</div>
+        <div class="row"><span class="label">${isFil ? 'Pangunahing Tagpuan:' : 'Primary Meeting Point:'}</span> $primaryMeet</div>
+        <div class="row"><span class="label">${isFil ? 'Pangalawang Evacuation Site:' : 'Backup Evacuation Site:'}</span> $secondarySite</div>
+        <div class="row"><span class="label">${isFil ? 'Main Breaker:' : 'Main Breaker:'}</span> $breaker</div>
+        <div class="row"><span class="label">${isFil ? 'LPG Valve:' : 'LPG Gas Valve:'}</span> $lpg</div>
+        <div class="row"><span class="label">${isFil ? 'Water Valve:' : 'Main Water Valve:'}</span> $water</div>
+      </section>
+      <section class="card">
+        <h2>${isFil ? 'Opisyal na Hotlines (Lungsod ng Maynila)' : 'Official City of Manila Hotlines'}</h2>
+        <ul>
+          <li><strong>National Emergency:</strong> <span class="mono">911</span></li>
+          <li><strong>Philippine Red Cross:</strong> <span class="mono">143</span></li>
+          <li><strong>Manila DRRMO (24/7):</strong> <span class="mono">(02) 8568-6909</span> / <span class="mono">0932-662-2322</span></li>
+          <li><strong>Manila Police District (MPD):</strong> <span class="mono">(02) 8523-3378</span></li>
+          <li><strong>BFP Manila Fire Dept:</strong> <span class="mono">(02) 8527-3627</span></li>
+          <li><strong>Philippine General Hospital:</strong> <span class="mono">(02) 8554-8400</span></li>
+          <li><strong>Ospital ng Maynila:</strong> <span class="mono">(02) 8524-6061</span></li>
+        </ul>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>${isFil ? 'Medikal at Blood Type ng Pamilya (ICE)' : 'Family Medical & Blood Profiles (ICE)'}</h2>
+      $membersHtml
+    </section>
+
+    $contactsHtml
+
+    <section class="card">
+      <h2>${isFil ? 'Pinakamalapit na Opisyal na Manila Evacuation Shelters' : 'Nearest Official City of Manila Shelters'}</h2>
+      <ul>
+        $sheltersHtml
+      </ul>
+    </section>
+  </div>
+  <div class="footer">
+    <span>${isFil ? 'Ilagay ang naka-print na kopya sa iyong Go-Bag at pitaka para sa zero-battery backup.' : 'Keep a printed copy in your Go-Bag & wallet for zero-battery offline backup.'}</span>
+    <span>LifeCheckpoint PWA • $generatedDate</span>
+  </div>
+</div>
+</body>
+</html>''';
+  }
+
+  void _printEmergencyCard(bool isFil) {
+    final emergency = context.read<EmergencyProvider>();
+    final html = _buildPrintableEmergencyCardHtml(emergency, isFil);
+    final ok = printHtmlDocument(html);
+    if (!ok) {
+      _copyPlanToClipboard();
+    }
+  }
+
+  void _saveOfflineHtmlCard(bool isFil) {
+    final emergency = context.read<EmergencyProvider>();
+    final html = _buildPrintableEmergencyCardHtml(emergency, isFil);
+    final ok = downloadTextFile(
+      filename: 'lifecheckpoint_family_emergency_card.html',
+      content: html,
+      mimeType: 'text/html;charset=utf-8',
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: ok ? AppTheme.safeGreen : AppTheme.warningAmber,
+          content: Text(
+            ok
+                ? (isFil
+                    ? 'Na-download ang offline HTML Emergency Card! Maaaring buksan o i-print kahit walang internet.'
+                    : 'Offline HTML Emergency Card downloaded! Open or print anytime without internet.')
+                : (isFil
+                    ? 'Kinopya ang Emergency Plan sa clipboard.'
+                    : 'Copied Emergency Plan to clipboard.'),
+          ),
+        ),
+      );
+      if (!ok) _copyPlanToClipboard();
+    }
   }
 
   void _showShelterPicker(TextEditingController targetCtrl, bool isFil) {
@@ -466,7 +763,37 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppTheme.primaryNavy,
+                                foregroundColor: Colors.white,
+                              ),
+                              icon: const Icon(Icons.print_rounded, size: 17),
+                              label: Text(isFil ? 'I-print / PDF' : 'Print / PDF'),
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _printEmergencyCard(isFil);
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              icon: const Icon(Icons.download_rounded, size: 17),
+                              label: Text(isFil ? 'I-save HTML' : 'Save HTML'),
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _saveOfflineHtmlCard(isFil);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
                       Row(
                         children: [
                           Expanded(
@@ -663,6 +990,30 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                         style: const TextStyle(fontSize: 13),
                       ),
                       onPressed: () => _showIceCardModal(isDark, isFil),
+                    ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      icon: const Icon(Icons.print_rounded, size: 17),
+                      label: Text(
+                        isFil ? 'I-print / PDF Card' : 'Print / PDF Card',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      onPressed: () => _printEmergencyCard(isFil),
+                    ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: Text(
+                        isFil ? 'I-save Offline HTML' : 'Save HTML',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      onPressed: () => _saveOfflineHtmlCard(isFil),
                     ),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(

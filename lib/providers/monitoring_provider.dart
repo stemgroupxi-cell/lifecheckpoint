@@ -159,6 +159,7 @@ class MonitoringProvider extends ChangeNotifier {
   static const String _checkInLogKey = 'lifecheckpoint_safety_log_v1';
   static const String _seenAdvisoriesKey = 'lifecheckpoint_seen_advisories_v1';
   static const String _liveAlertsEnabledKey = 'lifecheckpoint_live_alerts_v1';
+  static const String _webPushActiveKey = 'lifecheckpoint_web_push_v1';
 
   bool _isRefreshing = false;
   bool _isOfflineMode = false;
@@ -173,12 +174,16 @@ class MonitoringProvider extends ChangeNotifier {
   final Set<String> _knownAdvisoryIds = <String>{};
   bool _hasAdvisoryBaseline = false;
   bool _alertsEnabled = false;
+  bool _webPushActive = false;
   bool _isPollingAdvisories = false;
   Timer? _advisoryPollTimer;
 
   Future<Map<String, dynamic>?> Function(double lat, double lng)?
       telemetryProxyFetcher;
   Future<List<Map<String, dynamic>>> Function()? advisoriesFetcher;
+  Future<String?> Function()? pushPublicKeyFetcher;
+  Future<bool> Function(Map<String, dynamic> sub)? pushSubscriber;
+  Future<bool> Function(String endpoint)? pushUnsubscriber;
   void Function(Map<String, dynamic> checkin)? onCheckinAdded;
   void Function(DrrmAdvisory advisory)? onNewAdvisoryReceived;
 
@@ -199,6 +204,33 @@ class MonitoringProvider extends ChangeNotifier {
   bool get browserNotificationsGranted =>
       getBrowserNotificationPermission() == 'granted';
   bool get liveAlertsEnabled => _alertsEnabled && browserNotificationsGranted;
+  bool get webPushActive => _webPushActive && liveAlertsEnabled;
+
+  Future<bool> ensureWebPushSubscribed() async {
+    if (!liveAlertsEnabled ||
+        pushPublicKeyFetcher == null ||
+        pushSubscriber == null) {
+      return false;
+    }
+    try {
+      final publicKey = await pushPublicKeyFetcher!();
+      if (publicKey == null || publicKey.isEmpty) return false;
+      final sub = await subscribeWebPush(publicKey);
+      if (sub == null || sub.isEmpty) return false;
+      final ok = await pushSubscriber!(sub);
+      if (_webPushActive != ok) {
+        _webPushActive = ok;
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(_webPushActiveKey, ok);
+        } catch (_) {}
+        notifyListeners();
+      }
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<String> enableLiveBrowserAlerts({bool isFil = false}) async {
     final perm = await requestBrowserNotificationPermission();
@@ -209,13 +241,18 @@ class MonitoringProvider extends ChangeNotifier {
         await prefs.setBool(_liveAlertsEnabledKey, true);
       } catch (_) {}
       notifyListeners();
+      final pushReady = await ensureWebPushSubscribed();
       showBrowserNotification(
         title: isFil
             ? 'Aktibo na ang LifeCheckpoint Live Alerts'
             : 'LifeCheckpoint Live Alerts Enabled',
-        body: isFil
-            ? 'Aabisuhan ka agad tuwing may bagong opisyal na abiso mula sa Manila DRRMO.'
-            : 'You will be alerted automatically whenever Manila DRRMO publishes a new advisory.',
+        body: pushReady
+            ? (isFil
+                ? 'Aktibo na ang Background Web Push — aabisuhan ka kahit nakasara ang tab.'
+                : 'Background Web Push active — you will receive Manila DRRMO alerts even when closed.')
+            : (isFil
+                ? 'Aabisuhan ka agad tuwing may bagong opisyal na abiso mula sa Manila DRRMO.'
+                : 'You will be alerted automatically whenever Manila DRRMO publishes a new advisory.'),
         tag: 'lifecheckpoint-alerts-enabled',
       );
       playAlertChime(isCritical: false);
@@ -225,9 +262,19 @@ class MonitoringProvider extends ChangeNotifier {
 
   Future<void> disableLiveBrowserAlerts() async {
     _alertsEnabled = false;
+    _webPushActive = false;
+    try {
+      final oldEndpoint = await unsubscribeWebPush();
+      if (oldEndpoint != null &&
+          oldEndpoint.isNotEmpty &&
+          pushUnsubscriber != null) {
+        await pushUnsubscriber!(oldEndpoint);
+      }
+    } catch (_) {}
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_liveAlertsEnabledKey, false);
+      await prefs.setBool(_webPushActiveKey, false);
     } catch (_) {}
     notifyListeners();
   }
@@ -364,6 +411,7 @@ class MonitoringProvider extends ChangeNotifier {
         _knownAdvisoryIds.addAll(seenList);
       }
       _alertsEnabled = prefs.getBool(_liveAlertsEnabledKey) ?? false;
+      _webPushActive = prefs.getBool(_webPushActiveKey) ?? false;
     } catch (e) {
       debugPrint('Failed loading monitoring cache: $e');
     }

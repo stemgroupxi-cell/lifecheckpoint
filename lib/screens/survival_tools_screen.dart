@@ -14,9 +14,12 @@ class SurvivalToolsScreen extends StatefulWidget {
 
 class _SurvivalToolsScreenState extends State<SurvivalToolsScreen> {
   bool _whistleOn = false;
+  bool _torchOn = false;
+  bool _torchBusy = false;
   bool _steadyLightOn = false;
   bool _strobeOn = false;
   bool _strobeLit = false;
+  bool _strobeUsingLed = false;
   Timer? _strobeTimer;
 
   // Morse SOS pattern: ... --- ...
@@ -31,6 +34,7 @@ class _SurvivalToolsScreenState extends State<SurvivalToolsScreen> {
   void dispose() {
     _strobeTimer?.cancel();
     stopEmergencyWhistle();
+    stopCameraTorch();
     super.dispose();
   }
 
@@ -54,11 +58,58 @@ class _SurvivalToolsScreenState extends State<SurvivalToolsScreen> {
     }
   }
 
-  void _toggleSteadyLight() {
+  Future<void> _toggleCameraTorch(bool isFil) async {
+    if (_torchBusy) return;
+    if (_torchOn) {
+      stopCameraTorch();
+      setState(() => _torchOn = false);
+      return;
+    }
     _strobeTimer?.cancel();
     setState(() {
+      _torchBusy = true;
       _strobeOn = false;
       _strobeLit = false;
+      _strobeUsingLed = false;
+      _steadyLightOn = false;
+    });
+    final supported = await setCameraTorch(true, keepStream: true);
+    if (!mounted) {
+      stopCameraTorch();
+      return;
+    }
+    if (supported) {
+      setState(() {
+        _torchOn = true;
+        _torchBusy = false;
+      });
+    } else {
+      stopCameraTorch();
+      setState(() {
+        _torchOn = false;
+        _torchBusy = false;
+        _steadyLightOn = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isFil
+                ? 'Walang rear camera LED flash sa browser/device na ito — binuksan ang Maliwanag na Screen.'
+                : 'Rear camera LED flash is not available on this device/browser — switched to Bright Screen Light.',
+          ),
+        ),
+      );
+    }
+  }
+
+  void _toggleSteadyLight() {
+    _strobeTimer?.cancel();
+    stopCameraTorch();
+    setState(() {
+      _torchOn = false;
+      _strobeOn = false;
+      _strobeLit = false;
+      _strobeUsingLed = false;
       _steadyLightOn = !_steadyLightOn;
     });
   }
@@ -66,17 +117,33 @@ class _SurvivalToolsScreenState extends State<SurvivalToolsScreen> {
   void _toggleStrobe() {
     _strobeTimer?.cancel();
     if (_strobeOn) {
+      stopCameraTorch();
       setState(() {
         _strobeOn = false;
         _strobeLit = false;
+        _strobeUsingLed = false;
       });
       return;
     }
     setState(() {
+      _torchOn = false;
       _steadyLightOn = false;
       _strobeOn = true;
       _strobeLit = true;
+      _strobeUsingLed = false;
       _sosIndex = 0;
+    });
+    // Opportunistically pulse real rear camera LED alongside the screen strobe on supported Android Chrome devices
+    setCameraTorch(true, keepStream: true).then((ok) {
+      if (!mounted) {
+        stopCameraTorch();
+        return;
+      }
+      if (_strobeOn) {
+        setState(() => _strobeUsingLed = ok);
+      } else if (ok) {
+        stopCameraTorch();
+      }
     });
     _scheduleNextSosTick();
   }
@@ -86,10 +153,15 @@ class _SurvivalToolsScreenState extends State<SurvivalToolsScreen> {
     final ms = _sosDurationsMs[_sosIndex % _sosDurationsMs.length];
     _strobeTimer = Timer(Duration(milliseconds: ms), () {
       if (!mounted || !_strobeOn) return;
+      final nextIndex = (_sosIndex + 1) % _sosDurationsMs.length;
+      final nextLit = nextIndex.isEven;
       setState(() {
-        _sosIndex = (_sosIndex + 1) % _sosDurationsMs.length;
-        _strobeLit = _sosIndex.isEven;
+        _sosIndex = nextIndex;
+        _strobeLit = nextLit;
       });
+      if (_strobeUsingLed) {
+        setCameraTorch(nextLit, keepStream: true);
+      }
       _scheduleNextSosTick();
     });
   }
@@ -107,10 +179,12 @@ class _SurvivalToolsScreenState extends State<SurvivalToolsScreen> {
           behavior: HitTestBehavior.opaque,
           onTap: () {
             _strobeTimer?.cancel();
+            stopCameraTorch();
             setState(() {
               _steadyLightOn = false;
               _strobeOn = false;
               _strobeLit = false;
+              _strobeUsingLed = false;
             });
           },
           child: Center(
@@ -125,9 +199,13 @@ class _SurvivalToolsScreenState extends State<SurvivalToolsScreen> {
                 const SizedBox(height: 16),
                 Text(
                   _strobeOn
-                      ? (isFil
-                          ? 'SOS Strobe Aktibo • I-tap kahit saan para ihinto'
-                          : 'SOS Morse Strobe Active • Tap anywhere to stop')
+                      ? (_strobeUsingLed
+                          ? (isFil
+                              ? 'SOS Strobe (Screen + Rear LED) • I-tap para ihinto'
+                              : 'SOS Morse Strobe (Screen + Rear LED) • Tap to stop')
+                          : (isFil
+                              ? 'SOS Strobe Aktibo • I-tap kahit saan para ihinto'
+                              : 'SOS Morse Strobe Active • Tap anywhere to stop'))
                       : (isFil
                           ? 'I-tap kahit saan para patayin ang ilaw'
                           : 'Tap anywhere to turn off screen light'),
@@ -209,24 +287,45 @@ class _SurvivalToolsScreenState extends State<SurvivalToolsScreen> {
               ),
               const SizedBox(height: 14),
 
-              // 2. Morse SOS Screen Strobe
+              // 2. Real Rear Camera LED Flashlight Torch (with automatic Screen Light fallback)
+              _buildToolButton(
+                icon: _torchOn
+                    ? Icons.highlight_rounded
+                    : Icons.flashlight_on_rounded,
+                title: _torchBusy
+                    ? (isFil ? 'Binubuksan ang LED Flashlight...' : 'Starting LED Flashlight...')
+                    : (_torchOn
+                        ? (isFil ? 'Patayin ang LED Flashlight' : 'Turn Off LED Flashlight')
+                        : (isFil
+                            ? 'Rear Camera LED Flashlight'
+                            : 'Rear Camera LED Flashlight')),
+                subtitle: isFil
+                    ? 'Tunay na camera LED torch (Android Chrome) • Auto screen light fallback'
+                    : 'Hardware rear LED torch (Android Chrome) • Auto bright-screen fallback',
+                active: _torchOn,
+                activeColor: AppTheme.safeGreen,
+                onTap: () => _toggleCameraTorch(isFil),
+              ),
+              const SizedBox(height: 14),
+
+              // 3. Morse SOS Screen + LED Strobe
               _buildToolButton(
                 icon: Icons.sos_rounded,
                 title: _strobeOn
                     ? (isFil ? 'Patayin ang SOS Strobe' : 'Stop SOS Strobe')
-                    : (isFil ? 'SOS Morse Light Strobe' : 'SOS Morse Screen Strobe'),
+                    : (isFil ? 'SOS Morse Light + LED Strobe' : 'SOS Morse Screen + LED Strobe'),
                 subtitle: isFil
-                    ? 'Kumikislap na (... --- ...) SOS signal sa screen'
-                    : 'Flashes international Morse (... --- ...) SOS signal',
+                    ? 'Kumikislap na (... --- ...) SOS signal sa screen at rear LED'
+                    : 'Flashes international Morse (... --- ...) on screen & rear LED',
                 active: _strobeOn,
                 activeColor: AppTheme.warningAmber,
                 onTap: _toggleStrobe,
               ),
               const SizedBox(height: 14),
 
-              // 3. Steady Bright Screen Light (Brownout)
+              // 4. Steady Bright Screen Light (Brownout)
               _buildToolButton(
-                icon: Icons.flashlight_on_rounded,
+                icon: Icons.wb_sunny_rounded,
                 title: isFil
                     ? 'Maliwanag na Screen (Brownout)'
                     : 'Bright Screen Light (Brownout)',

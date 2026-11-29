@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ensureSchema } from './db.js';
+import { getEnv } from './env.js';
 import type {
   AdminCheckinItem,
   AdminHouseholdSummary,
@@ -12,12 +13,15 @@ import type {
   IsoEvaluationInput,
   IsoEvaluationRecord,
   KitItemRecord,
+  PushSubscriptionRecord,
   SafetyCheckinRecord,
   SyncBundle,
   TelemetryCacheRecord,
   UserRecord,
   UserRole,
+  VapidKeyPair,
 } from './types.js';
+import { generateVapidKeyPair } from './webpush.js';
 
 export const DEFAULT_HOUSEHOLD_PROFILE: HouseholdProfileData = {
   adults: 2,
@@ -150,6 +154,16 @@ export interface DataStore {
   createEvaluation(input: IsoEvaluationInput): Promise<IsoEvaluationRecord>;
   getEvaluations(): Promise<IsoEvaluationRecord[]>;
   getAdminOverview(): Promise<AdminOverviewData>;
+
+  getOrCreateVapidKeys(): Promise<VapidKeyPair>;
+  upsertPushSubscription(sub: {
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    userId: string | null;
+  }): Promise<PushSubscriptionRecord>;
+  deletePushSubscription(endpoint: string): Promise<boolean>;
+  getPushSubscriptions(limit?: number): Promise<PushSubscriptionRecord[]>;
 }
 
 function toIso(val: unknown): string {
@@ -1147,6 +1161,102 @@ export class PostgresStore implements DataStore {
       advisories: advisoryRows.map(mapAdvisoryRow),
     };
   }
+
+  private cachedVapid: VapidKeyPair | null = null;
+
+  async getOrCreateVapidKeys(): Promise<VapidKeyPair> {
+    const envPub = getEnv('VAPID_PUBLIC_KEY')?.trim();
+    const envPriv = getEnv('VAPID_PRIVATE_KEY')?.trim();
+    if (envPub && envPriv) {
+      return { publicKey: envPub, privateKey: envPriv };
+    }
+    if (this.cachedVapid) return this.cachedVapid;
+
+    const sql = await ensureSchema();
+    const existing = await sql`
+      SELECT public_key, private_key FROM push_vapid_keys WHERE id = 1 LIMIT 1
+    `;
+    if (existing.length > 0 && existing[0].public_key && existing[0].private_key) {
+      this.cachedVapid = {
+        publicKey: String(existing[0].public_key),
+        privateKey: String(existing[0].private_key),
+      };
+      return this.cachedVapid;
+    }
+
+    const generated = generateVapidKeyPair();
+    await sql`
+      INSERT INTO push_vapid_keys (id, public_key, private_key)
+      VALUES (1, ${generated.publicKey}, ${generated.privateKey})
+      ON CONFLICT (id) DO NOTHING
+    `;
+    const stored = await sql`
+      SELECT public_key, private_key FROM push_vapid_keys WHERE id = 1 LIMIT 1
+    `;
+    this.cachedVapid =
+      stored.length > 0
+        ? {
+            publicKey: String(stored[0].public_key),
+            privateKey: String(stored[0].private_key),
+          }
+        : generated;
+    return this.cachedVapid;
+  }
+
+  async upsertPushSubscription(sub: {
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    userId: string | null;
+  }): Promise<PushSubscriptionRecord> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_id)
+      VALUES (${sub.endpoint}, ${sub.p256dh}, ${sub.auth}, ${sub.userId})
+      ON CONFLICT (endpoint) DO UPDATE
+        SET p256dh = EXCLUDED.p256dh,
+            auth = EXCLUDED.auth,
+            user_id = COALESCE(EXCLUDED.user_id, push_subscriptions.user_id),
+            updated_at = NOW()
+      RETURNING *
+    `;
+    const row = rows[0] ?? {};
+    return {
+      endpoint: String(row.endpoint ?? sub.endpoint),
+      p256dh: String(row.p256dh ?? sub.p256dh),
+      auth: String(row.auth ?? sub.auth),
+      userId: row.user_id ? String(row.user_id) : null,
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at),
+    };
+  }
+
+  async deletePushSubscription(endpoint: string): Promise<boolean> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      DELETE FROM push_subscriptions WHERE endpoint = ${endpoint} RETURNING endpoint
+    `;
+    return rows.length > 0;
+  }
+
+  async getPushSubscriptions(limit = 200): Promise<PushSubscriptionRecord[]> {
+    const sql = await ensureSchema();
+    const safeLimit = Math.max(1, Math.min(500, Math.round(limit)));
+    const rows = await sql`
+      SELECT endpoint, p256dh, auth, user_id, created_at, updated_at
+      FROM push_subscriptions
+      ORDER BY updated_at DESC
+      LIMIT ${safeLimit}
+    `;
+    return rows.map((row) => ({
+      endpoint: String(row.endpoint),
+      p256dh: String(row.p256dh),
+      auth: String(row.auth),
+      userId: row.user_id ? String(row.user_id) : null,
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at),
+    }));
+  }
 }
 
 export class InMemoryStore implements DataStore {
@@ -1158,6 +1268,8 @@ export class InMemoryStore implements DataStore {
   private telemetry = new Map<string, TelemetryCacheRecord>();
   private evaluations: IsoEvaluationRecord[] = [];
   private advisories = new Map<string, DrrmAdvisoryRecord>();
+  private vapidKeys: VapidKeyPair | null = null;
+  private pushSubscriptions = new Map<string, PushSubscriptionRecord>();
 
   constructor() {
     const seeds: EvacuationCenterRecord[] = [
@@ -1732,6 +1844,49 @@ export class InMemoryStore implements DataStore {
       shelters: allShelters,
       advisories: allAdvisories,
     };
+  }
+
+  async getOrCreateVapidKeys(): Promise<VapidKeyPair> {
+    const envPub = getEnv('VAPID_PUBLIC_KEY')?.trim();
+    const envPriv = getEnv('VAPID_PRIVATE_KEY')?.trim();
+    if (envPub && envPriv) {
+      return { publicKey: envPub, privateKey: envPriv };
+    }
+    if (!this.vapidKeys) {
+      this.vapidKeys = generateVapidKeyPair();
+    }
+    return this.vapidKeys;
+  }
+
+  async upsertPushSubscription(sub: {
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    userId: string | null;
+  }): Promise<PushSubscriptionRecord> {
+    const now = new Date().toISOString();
+    const existing = this.pushSubscriptions.get(sub.endpoint);
+    const record: PushSubscriptionRecord = {
+      endpoint: sub.endpoint,
+      p256dh: sub.p256dh,
+      auth: sub.auth,
+      userId: sub.userId ?? existing?.userId ?? null,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    this.pushSubscriptions.set(sub.endpoint, record);
+    return record;
+  }
+
+  async deletePushSubscription(endpoint: string): Promise<boolean> {
+    return this.pushSubscriptions.delete(endpoint);
+  }
+
+  async getPushSubscriptions(limit = 200): Promise<PushSubscriptionRecord[]> {
+    const safeLimit = Math.max(1, Math.min(500, Math.round(limit)));
+    return [...this.pushSubscriptions.values()]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, safeLimit);
   }
 }
 

@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createDecipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto';
 import { InMemoryStore } from '../../.test-dist/server/lib/repository.js';
 import { handleApiRequest } from '../../.test-dist/server/lib/router.js';
+import {
+  b64urlDecode,
+  encryptWebPushPayload,
+} from '../../.test-dist/server/lib/webpush.js';
 
 process.env.JWT_SECRET = 'test_jwt_secret_for_lifecheckpoint_unit_tests_2026';
 process.env.ADMIN_INVITE_CODE = 'DRRM-TEST-ADMIN';
@@ -9,7 +14,14 @@ process.env.ADMIN_INVITE_CODE = 'DRRM-TEST-ADMIN';
 async function callApi(
   store,
   path,
-  { method = 'GET', token = null, headers = {}, body = null, sendResetEmail = undefined } = {},
+  {
+    method = 'GET',
+    token = null,
+    headers = {},
+    body = null,
+    sendResetEmail = undefined,
+    sendWebPush = undefined,
+  } = {},
 ) {
   const reqHeaders = { ...headers };
   if (token) reqHeaders.authorization = `Bearer ${token}`;
@@ -21,10 +33,13 @@ async function callApi(
     body: body !== null ? JSON.stringify(body) : undefined,
   });
 
+  const opts = {};
+  if (sendResetEmail) opts.sendResetEmail = sendResetEmail;
+  if (sendWebPush) opts.sendWebPush = sendWebPush;
   const res = await handleApiRequest(
     req,
     store,
-    sendResetEmail ? { sendResetEmail } : undefined,
+    Object.keys(opts).length > 0 ? opts : undefined,
   );
   const text = await res.text();
   let json = null;
@@ -724,4 +739,145 @@ test('OTP brute-force lockout after 5 wrong guesses, 60s resend cooldown, and st
     },
   });
   assert.equal(afterLock.status, 400);
+});
+
+test('W3C Web Push VAPID keypair, SSRF rejection, RFC 8291 aes128gcm round-trip, and advisory fanout cleanup', async () => {
+  const store = new InMemoryStore();
+
+  // 1. Public VAPID key is auto-generated and stable across calls (65-byte uncompressed P-256 = 87 base64url chars)
+  const key1 = await callApi(store, '/push/public-key');
+  assert.equal(key1.status, 200);
+  assert.equal(typeof key1.json.publicKey, 'string');
+  assert.equal(b64urlDecode(key1.json.publicKey).length, 65);
+  assert.equal(b64urlDecode(key1.json.publicKey)[0], 0x04);
+
+  const key2 = await callApi(store, '/push/public-key');
+  assert.equal(key2.json.publicKey, key1.json.publicKey);
+
+  // Generate a realistic browser P-256 subscriber keypair + 16-byte auth secret
+  const uaEcdh = createECDH('prime256v1');
+  uaEcdh.generateKeys();
+  const uaPubB64 = uaEcdh
+    .getPublicKey()
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  const authSecret = randomBytes(16);
+  const authB64 = authSecret
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+
+  // 2. SSRF protection blocks non-HTTPS and localhost/private endpoints
+  const badHttp = await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    body: {
+      endpoint: 'http://fcm.googleapis.com/fcm/send/test',
+      keys: { p256dh: uaPubB64, auth: authB64 },
+    },
+  });
+  assert.equal(badHttp.status, 400);
+
+  const badLocal = await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    body: {
+      endpoint: 'https://localhost:8443/internal',
+      keys: { p256dh: uaPubB64, auth: authB64 },
+    },
+  });
+  assert.equal(badLocal.status, 400);
+
+  // 3. Valid HTTPS subscriptions are stored
+  const activeEndpoint = 'https://fcm.googleapis.com/fcm/send/manila-device-active';
+  const expiredEndpoint = 'https://fcm.googleapis.com/fcm/send/manila-device-gone';
+
+  const sub1 = await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    body: { endpoint: activeEndpoint, keys: { p256dh: uaPubB64, auth: authB64 } },
+  });
+  assert.equal(sub1.status, 201);
+
+  const sub2 = await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    body: { endpoint: expiredEndpoint, keys: { p256dh: uaPubB64, auth: authB64 } },
+  });
+  assert.equal(sub2.status, 201);
+
+  // 4. Verify RFC 8291 aes128gcm encryption round-trips cleanly with the UA private key
+  const samplePlaintext = JSON.stringify({
+    title: 'EMERGENCY ALERT: Manila Flood Warning',
+    body: 'Taft Ave — Evacuate to Rizal Memorial.',
+  });
+  const encrypted = encryptWebPushPayload(
+    Buffer.from(samplePlaintext, 'utf8'),
+    uaPubB64,
+    authB64,
+  );
+  const salt = encrypted.subarray(0, 16);
+  const keyIdLen = encrypted.readUInt8(20);
+  const asPublic = encrypted.subarray(21, 21 + keyIdLen);
+  const ciphertextWithTag = encrypted.subarray(21 + keyIdLen);
+  const ciphertext = ciphertextWithTag.subarray(0, ciphertextWithTag.length - 16);
+  const authTag = ciphertextWithTag.subarray(ciphertextWithTag.length - 16);
+
+  const sharedSecret = uaEcdh.computeSecret(asPublic);
+  const keyInfo = Buffer.concat([
+    Buffer.from('WebPush: info\x00', 'ascii'),
+    uaEcdh.getPublicKey(),
+    asPublic,
+  ]);
+  const ikm = Buffer.from(hkdfSync('sha256', sharedSecret, authSecret, keyInfo, 32));
+  const cek = Buffer.from(
+    hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\x00', 'ascii'), 16),
+  );
+  const nonce = Buffer.from(
+    hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\x00', 'ascii'), 12),
+  );
+  const decipher = createDecipheriv('aes-128-gcm', cek, nonce);
+  decipher.setAuthTag(authTag);
+  const decryptedPadded = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+  assert.equal(decryptedPadded[decryptedPadded.length - 1], 0x02);
+  assert.equal(
+    decryptedPadded.subarray(0, decryptedPadded.length - 1).toString('utf8'),
+    samplePlaintext,
+  );
+
+  // 5. Publishing a DRRM advisory fans out Web Push and auto-deletes expired (410) endpoints
+  const dispatched = [];
+  const advRes = await callApi(store, '/admin/advisories', {
+    method: 'POST',
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+    body: {
+      title: 'Taft Avenue Flash Flood',
+      message: 'Proceed to Rizal Memorial Sports Complex immediately.',
+      severity: 'critical',
+      area: 'Ermita / Malate, Manila',
+    },
+    sendWebPush: async (sub, payload) => {
+      dispatched.push({ endpoint: sub.endpoint, payload });
+      if (sub.endpoint === expiredEndpoint) {
+        return { ok: false, status: 410, expired: true };
+      }
+      return { ok: true, status: 201, expired: false };
+    },
+  });
+  assert.equal(advRes.status, 201);
+  assert.equal(advRes.json.pushSent, 1);
+  assert.equal(dispatched.length, 2);
+  assert.ok(dispatched[0].payload.title.includes('EMERGENCY ALERT'));
+
+  // Expired subscription should have been automatically pruned
+  const remaining = await store.getPushSubscriptions();
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].endpoint, activeEndpoint);
+
+  // Explicit unsubscribe removes the active subscription
+  const unsub = await callApi(store, '/push/unsubscribe', {
+    method: 'POST',
+    body: { endpoint: activeEndpoint },
+  });
+  assert.equal(unsub.status, 200);
+  assert.equal((await store.getPushSubscriptions()).length, 0);
 });

@@ -1,6 +1,6 @@
 // LifeCheckpoint True Offline-First Service Worker
 // Network-First (with fast fallback) for App Shell; Cache-First for CanvasKit, Fonts, Assets & Map Tiles
-const CACHE_NAME = 'lifecheckpoint-pwa-v41';
+const CACHE_NAME = 'lifecheckpoint-pwa-v42';
 const RUNTIME_CACHE_NAME = 'lifecheckpoint-runtime-v1';
 const TILE_CACHE_NAME = 'lifecheckpoint-map-tiles-v1';
 
@@ -188,5 +188,62 @@ self.addEventListener('fetch', (event) => {
         return new Response('', { status: 503, statusText: 'Offline' });
       }
     })
+  );
+});
+
+// 5. True Background W3C Web Push (RFC 8291/8292) for DRRM Advisories even when app tab is closed
+self.addEventListener('push', (event) => {
+  let data = {
+    title: 'LifeCheckpoint DRRM Advisory',
+    body: 'New City of Manila emergency advisory received.',
+    severity: 'warning',
+    tag: 'lifecheckpoint-advisory',
+    url: './',
+  };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        data = Object.assign(data, parsed);
+      }
+    }
+  } catch {
+    try {
+      const text = event.data ? event.data.text() : '';
+      if (text) data.body = text;
+    } catch (_) {}
+  }
+
+  const isCritical = String(data.severity || '').toLowerCase() === 'critical';
+  event.waitUntil(
+    self.registration.showNotification(String(data.title || 'LifeCheckpoint Advisory'), {
+      body: String(data.body || ''),
+      icon: './icons/Icon-192.png',
+      badge: './icons/Icon-192.png',
+      tag: String(data.tag || 'lifecheckpoint-advisory'),
+      renotify: true,
+      requireInteraction: isCritical,
+      vibrate: isCritical ? [250, 120, 250, 120, 400] : [180, 100, 180],
+      data: { url: data.url || './' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || './';
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        for (const client of clientList) {
+          if ('focus' in client) {
+            return client.focus();
+          }
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(targetUrl);
+        }
+      })
   );
 });

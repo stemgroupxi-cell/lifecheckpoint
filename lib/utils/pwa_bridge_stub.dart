@@ -39,3 +39,15 @@ Future<int> downloadManilaOfflineMap({
   void Function(int done, int total)? onProgress,
 }) async =>
     0;
+
+Future<Map<String, dynamic>?> subscribeWebPush(String vapidPublicKey) async =>
+    null;
+
+Future<String?> unsubscribeWebPush() async => null;
+
+Future<bool> setCameraTorch(bool enabled, {bool keepStream = false}) async =>
+    false;
+
+void stopCameraTorch() {}
+
+bool printHtmlDocument(String html) => false;

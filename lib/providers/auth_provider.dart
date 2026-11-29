@@ -861,6 +861,35 @@ class AuthProvider extends ChangeNotifier {
     );
   }
 
+  Future<String?> fetchPushPublicKey() async {
+    if (!hasCloudEndpoint) return null;
+    final res = await _api.request('GET', '/push/public-key');
+    final key = res.data?['publicKey']?.toString().trim();
+    return (res.ok && key != null && key.isNotEmpty) ? key : null;
+  }
+
+  Future<bool> registerPushSubscription(Map<String, dynamic> sub) async {
+    if (!hasCloudEndpoint) return false;
+    final res = await _api.request(
+      'POST',
+      '/push/subscribe',
+      token: _token,
+      body: sub,
+    );
+    return res.ok;
+  }
+
+  Future<bool> unregisterPushSubscription(String endpoint) async {
+    if (!hasCloudEndpoint || endpoint.trim().isEmpty) return false;
+    final res = await _api.request(
+      'POST',
+      '/push/unsubscribe',
+      token: _token,
+      body: {'endpoint': endpoint.trim()},
+    );
+    return res.ok;
+  }
+
   Future<({bool ok, String? error})> checkHealth() async {
     final res = await _api.request('GET', '/health');
     if (res.ok && res.data?['ok'] == true) {

@@ -110,6 +110,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           (id) => auth.enqueueMutation('delete_shelter', {'id': id});
       monitoring.telemetryProxyFetcher = auth.fetchTelemetryProxy;
       monitoring.advisoriesFetcher = auth.fetchPublicAdvisories;
+      monitoring.pushPublicKeyFetcher = auth.fetchPushPublicKey;
+      monitoring.pushSubscriber = auth.registerPushSubscription;
+      monitoring.pushUnsubscriber = auth.unregisterPushSubscription;
       monitoring.onCheckinAdded =
           (checkin) => auth.enqueueMutation('add_checkin', checkin);
       monitoring.onNewAdvisoryReceived = (advisory) {
@@ -155,6 +158,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         );
       };
       monitoring.refreshAdvisoriesOnly();
+      if (monitoring.liveAlertsEnabled) {
+        monitoring.ensureWebPushSubscribed();
+      }
       monitoring.startAdvisoryPolling(
         shouldPoll: () =>
             mounted && _isOnline && !context.read<AuthProvider>().isAdmin,

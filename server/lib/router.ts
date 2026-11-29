@@ -23,6 +23,11 @@ import type {
   KitItemRecord,
   UserRole,
 } from './types.js';
+import {
+  isValidPushEndpoint,
+  isValidPushKeys,
+  sendWebPushNotification,
+} from './webpush.js';
 
 const TELEMETRY_TTL_MS = 10 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
@@ -198,6 +203,7 @@ export async function handleApiRequest(
   store: DataStore,
   opts?: {
     sendResetEmail?: (payload: ResetEmailPayload) => Promise<void>;
+    sendWebPush?: typeof sendWebPushNotification;
   },
 ): Promise<Response> {
   try {
@@ -910,6 +916,63 @@ export async function handleApiRequest(
       return json({ checkin: updated });
     }
 
+    if (method === 'GET' && path === '/push/public-key') {
+      const vapid = await store.getOrCreateVapidKeys();
+      return json({ publicKey: vapid.publicKey });
+    }
+
+    if (method === 'POST' && path === '/push/subscribe') {
+      const body = await parseJsonBody(req);
+      const endpoint =
+        typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+      const rawKeys =
+        body.keys && typeof body.keys === 'object'
+          ? (body.keys as Record<string, unknown>)
+          : {};
+      const p256dh =
+        typeof rawKeys.p256dh === 'string'
+          ? rawKeys.p256dh.trim()
+          : typeof body.p256dh === 'string'
+            ? body.p256dh.trim()
+            : '';
+      const auth =
+        typeof rawKeys.auth === 'string'
+          ? rawKeys.auth.trim()
+          : typeof body.auth === 'string'
+            ? body.auth.trim()
+            : '';
+
+      if (!isValidPushEndpoint(endpoint) || !isValidPushKeys(p256dh, auth)) {
+        return json(
+          { error: 'Valid HTTPS push subscription endpoint and P-256 keys are required.' },
+          400,
+        );
+      }
+
+      const claims = await getActiveSession(req, store);
+      await store.upsertPushSubscription({
+        endpoint,
+        p256dh,
+        auth,
+        userId: claims?.sub ?? null,
+      });
+      return json({ subscribed: true }, 201);
+    }
+
+    if (
+      (method === 'POST' && path === '/push/unsubscribe') ||
+      (method === 'DELETE' && path === '/push/subscribe')
+    ) {
+      const body = await parseJsonBody(req);
+      const endpoint =
+        typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+      if (!endpoint) {
+        return json({ error: 'Push subscription endpoint is required.' }, 400);
+      }
+      await store.deletePushSubscription(endpoint);
+      return json({ unsubscribed: true });
+    }
+
     if (method === 'GET' && path === '/advisories') {
       const advisories = await store.getAdvisories(true);
       return json({ advisories });
@@ -941,7 +1004,61 @@ export async function handleApiRequest(
         area,
         authorName: claims?.fullName || 'DRRM Admin',
       });
-      return json({ advisory }, 201);
+
+      // Best-effort W3C Web Push fanout to subscribed devices (strictly capped so publish never stalls)
+      let pushSent = 0;
+      try {
+        const subs = await store.getPushSubscriptions(200);
+        if (subs.length > 0) {
+          const vapid = await store.getOrCreateVapidKeys();
+          const sender = opts?.sendWebPush ?? sendWebPushNotification;
+          const prefix =
+            advisory.severity === 'critical'
+              ? 'EMERGENCY ALERT'
+              : advisory.severity === 'warning'
+                ? 'DRRM WARNING'
+                : 'DRRM ADVISORY';
+          const pushPayload = {
+            title: `${prefix}: ${advisory.title}`,
+            body: `${advisory.area} — ${advisory.message}`,
+            severity: advisory.severity,
+            area: advisory.area,
+            tag: `advisory-${advisory.id}`,
+            url: './',
+          };
+
+          const fanout = Promise.allSettled(
+            subs.map(async (sub) => {
+              const res = await sender(sub, pushPayload, vapid, {
+                urgency: advisory.severity === 'critical' ? 'high' : 'normal',
+                ttlSeconds: 3600,
+              });
+              if (res.expired) {
+                await store.deletePushSubscription(sub.endpoint).catch(() => {});
+              }
+              return res;
+            }),
+          );
+
+          let fanoutTimer: ReturnType<typeof setTimeout> | undefined;
+          const results = await Promise.race([
+            fanout,
+            new Promise<null>((resolve) => {
+              fanoutTimer = setTimeout(() => resolve(null), 5000);
+            }),
+          ]);
+          if (fanoutTimer) clearTimeout(fanoutTimer);
+          if (Array.isArray(results)) {
+            pushSent = results.filter(
+              (r) => r.status === 'fulfilled' && r.value.ok,
+            ).length;
+          }
+        }
+      } catch {
+        // Non-fatal: advisory is already persisted in PostgreSQL
+      }
+
+      return json({ advisory, pushSent }, 201);
     }
 
     if (method === 'PATCH' && path.startsWith('/admin/advisories/')) {

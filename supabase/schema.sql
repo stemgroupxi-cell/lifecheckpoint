@@ -133,6 +133,22 @@ CREATE TABLE IF NOT EXISTS drrm_advisories (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS push_vapid_keys (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  public_key TEXT NOT NULL,
+  private_key TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint TEXT PRIMARY KEY,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_id UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Enable RLS & revoke direct anon/authenticated PostgREST privileges;
 -- server-side API functions connect securely using SUPABASE_DB_URL.
 ALTER TABLE households ENABLE ROW LEVEL SECURITY;
@@ -143,6 +159,8 @@ ALTER TABLE evacuation_centers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE telemetry_cache ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iso_evaluations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE drrm_advisories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE push_vapid_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON TABLE households FROM anon, authenticated;
 REVOKE ALL ON TABLE users FROM anon, authenticated;
@@ -152,6 +170,8 @@ REVOKE ALL ON TABLE evacuation_centers FROM anon, authenticated;
 REVOKE ALL ON TABLE telemetry_cache FROM anon, authenticated;
 REVOKE ALL ON TABLE iso_evaluations FROM anon, authenticated;
 REVOKE ALL ON TABLE drrm_advisories FROM anon, authenticated;
+REVOKE ALL ON TABLE push_vapid_keys FROM anon, authenticated;
+REVOKE ALL ON TABLE push_subscriptions FROM anon, authenticated;
 
 -- Seed Official City of Manila Evacuation Centers
 INSERT INTO evacuation_centers (

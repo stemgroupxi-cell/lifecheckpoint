@@ -330,12 +330,16 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                         children: [
                           Text(
                             mon.liveAlertsEnabled
-                                ? (isFil
-                                    ? 'Live Browser Alerts: AKTIBO'
-                                    : 'Live Browser Alerts: ON')
+                                ? (mon.webPushActive
+                                    ? (isFil
+                                        ? 'Background Push + Live Alerts: AKTIBO'
+                                        : 'Background Push + Live Alerts: ON')
+                                    : (isFil
+                                        ? 'Live Browser Alerts: AKTIBO'
+                                        : 'Live Browser Alerts: ON'))
                                 : (isFil
-                                    ? 'Live DRRM Alert Notifications'
-                                    : 'Live DRRM Alert Notifications'),
+                                    ? 'Live DRRM Push & Alert Notifications'
+                                    : 'Live DRRM Push & Alert Notifications'),
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,
@@ -344,13 +348,17 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                           ),
                           Text(
                             mon.liveAlertsEnabled
-                                ? (isFil
-                                    ? 'Kusang magpapaalala at tutunog kapag may bagong abiso (30s).'
-                                    : 'Auto-notifies with alert chime when Manila DRRMO posts (30s).')
+                                ? (mon.webPushActive
+                                    ? (isFil
+                                        ? 'Background Web Push aktibo — makakatanggap ng abiso kahit sarado ang tab.'
+                                        : 'Background Web Push + 30s live check active even when the tab is closed.')
+                                    : (isFil
+                                        ? 'Kusang magpapaalala at tutunog kapag may bagong abiso (30s).'
+                                        : 'Auto-notifies with alert chime when Manila DRRMO posts (30s).'))
                                 : (mon.browserNotificationsSupported
                                     ? (isFil
-                                        ? 'I-on para makatanggap agad ng alert popup kahit nasa ibang tab.'
-                                        : 'Enable instant browser popups when a new Manila advisory arrives.')
+                                        ? 'I-on para makatanggap ng Background Web Push alert kahit sarado ang app.'
+                                        : 'Enable background push alerts for Manila DRRMO advisories even when closed.')
                                     : (isFil
                                         ? 'Aktibo ang in-app live alerts kada 30 segundo habang bukas ang app.'
                                         : 'In-app live alerts active every 30s while the app is open.')),

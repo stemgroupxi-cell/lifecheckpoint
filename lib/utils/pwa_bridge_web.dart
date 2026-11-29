@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 
@@ -39,6 +40,21 @@ external JSPromise<JSNumber> _jsCountCachedMapTiles();
 
 @JS('__lcCacheManilaMapTiles')
 external JSPromise<JSNumber> _jsCacheManilaMapTiles(JSFunction? onProgress);
+
+@JS('__lcSubscribeWebPush')
+external JSPromise<JSString> _jsSubscribeWebPush(String vapidPublicKey);
+
+@JS('__lcUnsubscribeWebPush')
+external JSPromise<JSString> _jsUnsubscribeWebPush();
+
+@JS('__lcSetCameraTorch')
+external JSPromise<JSBoolean> _jsSetCameraTorch(bool enabled, bool keepStream);
+
+@JS('__lcStopCameraTorch')
+external void _jsStopCameraTorch();
+
+@JS('__lcPrintHtmlDocument')
+external bool _jsPrintHtmlDocument(String html);
 
 bool isDeviceOnline() {
   try {
@@ -175,5 +191,50 @@ Future<int> downloadManilaOfflineMap({
     return res.toDartInt;
   } catch (_) {
     return 0;
+  }
+}
+
+Future<Map<String, dynamic>?> subscribeWebPush(String vapidPublicKey) async {
+  try {
+    final raw = (await _jsSubscribeWebPush(vapidPublicKey).toDart).toDart;
+    if (raw.isEmpty) return null;
+    final decoded = jsonDecode(raw);
+    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<String?> unsubscribeWebPush() async {
+  try {
+    final ep = (await _jsUnsubscribeWebPush().toDart).toDart;
+    return ep.isEmpty ? null : ep;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<bool> setCameraTorch(bool enabled, {bool keepStream = false}) async {
+  try {
+    final res = await _jsSetCameraTorch(enabled, keepStream).toDart;
+    return res.toDart;
+  } catch (_) {
+    return false;
+  }
+}
+
+void stopCameraTorch() {
+  try {
+    _jsStopCameraTorch();
+  } catch (_) {}
+}
+
+bool printHtmlDocument(String html) {
+  try {
+    return _jsPrintHtmlDocument(html);
+  } catch (_) {
+    return false;
   }
 }
