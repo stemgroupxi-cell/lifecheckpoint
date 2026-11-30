@@ -81,6 +81,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   String _advisorySeverity = 'warning'; // info, warning, critical
 
   Map<String, dynamic>? _overview;
+  bool _showDiagnostics = false;
   bool _pwaCacheActive = false;
   String _pwaCacheVersion = '';
   int _pwaCachedAssets = 0;
@@ -2077,6 +2078,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
             ? 'SW Cached ($_pwaCacheVersion)'
             : 'SW Standby');
 
+    final overallHealthy = dbOk && (totalTables == 0 || (allRlsOk && rateLimitOk));
+    final statusDotColor = !dbOk
+        ? AppTheme.dangerRed
+        : (overallHealthy ? AppTheme.safeGreen : AppTheme.warningAmber);
+
     return RefreshIndicator(
       onRefresh: () => _loadOverview(),
       child: ResponsiveContainer(
@@ -2084,10 +2090,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
           children: [
-            // Live System Health & Security Diagnostics Strip (100% dynamically queried)
+            // Sleek 1-line System Status Bar with expandable Live Technical Diagnostics
             Container(
               margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
                 color: isDark ? AppTheme.darkCard : Colors.white,
                 borderRadius: BorderRadius.circular(12),
@@ -2095,53 +2100,128 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
                 ),
               ),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _infoPill(
-                    dbLabel,
-                    dbOk ? AppTheme.safeGreen : AppTheme.dangerRed,
-                    isDark,
-                    icon: Icons.storage_rounded,
-                  ),
-                  _infoPill(
-                    'Web Push: $pushSubs device(s)',
-                    AppTheme.primaryAccent,
-                    isDark,
-                    icon: Icons.notifications_active_outlined,
-                  ),
-                  _infoPill(
-                    rlsLabel,
-                    (allRlsOk && rateLimitOk)
-                        ? Colors.teal.shade700
-                        : AppTheme.warningAmber,
-                    isDark,
-                    icon: Icons.verified_user_outlined,
-                  ),
                   InkWell(
-                    borderRadius: BorderRadius.circular(99),
-                    onTap: () => _tabController.animateTo(5),
-                    child: _infoPill(
-                      'Audit Log: $auditCount event(s)',
-                      Colors.indigo.shade600,
-                      isDark,
-                      icon: Icons.history_edu_outlined,
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () =>
+                        setState(() => _showDiagnostics = !_showDiagnostics),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 9,
+                            height: 9,
+                            decoration: BoxDecoration(
+                              color: statusDotColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              '${dbOk ? 'System Online' : 'Reconnecting...'}'
+                              '${dbMs > 0 ? ' (${dbMs}ms)' : ''}'
+                              ' • Push: $pushSubs'
+                              ' • Audit: $auditCount',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: headingColor,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            _showDiagnostics ? 'Hide' : 'Diagnostics',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: isDark
+                                  ? Colors.lightBlue.shade200
+                                  : AppTheme.primaryNavy,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(
+                            _showDiagnostics
+                                ? Icons.expand_less_rounded
+                                : Icons.expand_more_rounded,
+                            size: 18,
+                            color: isDark
+                                ? Colors.lightBlue.shade200
+                                : AppTheme.primaryNavy,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                  _infoPill(
-                    pwaLabel,
-                    _pwaCacheActive
-                        ? (isDark
-                            ? Colors.lightBlue.shade200
-                            : AppTheme.primaryNavy)
-                        : AppTheme.mutedSlate,
-                    isDark,
-                    icon: _pwaCacheActive
-                        ? Icons.offline_pin_outlined
-                        : Icons.cloud_queue_rounded,
-                  ),
+                  if (_showDiagnostics) ...[
+                    Divider(
+                      height: 1,
+                      color:
+                          isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _infoPill(
+                            dbLabel,
+                            dbOk ? AppTheme.safeGreen : AppTheme.dangerRed,
+                            isDark,
+                            icon: Icons.storage_rounded,
+                          ),
+                          _infoPill(
+                            'Web Push: $pushSubs device(s)',
+                            AppTheme.primaryAccent,
+                            isDark,
+                            icon: Icons.notifications_active_outlined,
+                          ),
+                          _infoPill(
+                            rlsLabel,
+                            (allRlsOk && rateLimitOk)
+                                ? Colors.teal.shade700
+                                : AppTheme.warningAmber,
+                            isDark,
+                            icon: Icons.verified_user_outlined,
+                          ),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(99),
+                            onTap: () => _tabController.animateTo(5),
+                            child: _infoPill(
+                              'Audit Log: $auditCount event(s)',
+                              Colors.indigo.shade600,
+                              isDark,
+                              icon: Icons.history_edu_outlined,
+                            ),
+                          ),
+                          _infoPill(
+                            pwaLabel,
+                            _pwaCacheActive
+                                ? (isDark
+                                    ? Colors.lightBlue.shade200
+                                    : AppTheme.primaryNavy)
+                                : AppTheme.mutedSlate,
+                            isDark,
+                            icon: _pwaCacheActive
+                                ? Icons.offline_pin_outlined
+                                : Icons.cloud_queue_rounded,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
