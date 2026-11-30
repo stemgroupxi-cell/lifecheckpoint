@@ -56,4 +56,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byIcon(Icons.light_mode_outlined), findsOneWidget);
   });
+
+  testWidgets(
+      'Mobile Family Plan stays visible and editable when soft keyboard opens',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.view.resetViewInsets();
+    });
+
+    await tester.pumpWidget(const LifeCheckpointApp());
+    await tester.pumpAndSettle();
+
+    // Navigate to Safety -> Family Plan
+    await tester.tap(find.text('Safety'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Family Plan'));
+    await tester.pumpAndSettle();
+
+    // Simulate mobile soft keyboard opening (320px bottom inset)
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pumpAndSettle();
+
+    // Family Plan form must NOT collapse to 0px height (no white screen)
+    final listViewFinder = find.byType(ListView).first;
+    final listSize = tester.getSize(listViewFinder);
+    expect(listSize.height, greaterThan(150));
+
+    // Verify editing works smoothly while keyboard is open
+    final nameField = find.widgetWithText(TextField, 'Household / Family Name');
+    expect(nameField, findsOneWidget);
+    await tester.enterText(nameField, 'Dela Cruz Family');
+    await tester.pumpAndSettle();
+    expect(find.text('Dela Cruz Family'), findsOneWidget);
+  });
 }

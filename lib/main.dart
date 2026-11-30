@@ -244,26 +244,39 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       const SafetyHubScreen(),
     ];
 
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 80;
+    final showOfflineBanner = !_isOnline && !keyboardOpen;
+
     final indexedBody = IndexedStack(
       key: _indexedStackKey,
       index: _currentIndex,
       children: screens,
     );
 
-    final bodyContent = !_isOnline
-        ? Column(
-            children: [
-              _OfflineModeBanner(isFil: settings.isFilipino),
-              Expanded(
-                child: MediaQuery.removePadding(
-                  context: context,
-                  removeTop: true,
-                  child: indexedBody,
-                ),
-              ),
-            ],
-          )
-        : indexedBody;
+    // Keep a stable widget tree shape when connectivity or keyboard toggles,
+    // and use a Builder *below* the outer Scaffold so nested tab Scaffolds
+    // never double-subtract viewInsets.bottom (mobile keyboard height).
+    final bodyContent = Column(
+      children: [
+        if (showOfflineBanner) _OfflineModeBanner(isFil: settings.isFilipino),
+        Expanded(
+          child: Builder(
+            builder: (innerContext) {
+              var mq = MediaQuery.of(innerContext).removeViewInsets(
+                removeBottom: true,
+              );
+              if (showOfflineBanner) {
+                mq = mq.removePadding(removeTop: true);
+              }
+              return MediaQuery(
+                data: mq,
+                child: indexedBody,
+              );
+            },
+          ),
+        ),
+      ],
+    );
 
     if (isDesktop) {
       return Scaffold(
@@ -291,36 +304,38 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
     return Scaffold(
       body: bodyContent,
-      floatingActionButton: SizedBox(
-        width: 54,
-        height: 54,
-        child: FloatingActionButton(
-          heroTag: 'global_sos_fab',
-          tooltip: s.sosDispatchTitle,
-          backgroundColor: AppTheme.dangerRed,
-          foregroundColor: Colors.white,
-          elevation: 3,
-          shape: const CircleBorder(),
-          onPressed: () => SosSheet.show(context),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.emergency_rounded, size: 19),
-              const SizedBox(height: 1),
-              Text(
-                s.sosButtonLabel,
-                style: const TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 0.5,
-                  height: 1.0,
+      floatingActionButton: keyboardOpen
+          ? null
+          : SizedBox(
+              width: 54,
+              height: 54,
+              child: FloatingActionButton(
+                heroTag: 'global_sos_fab',
+                tooltip: s.sosDispatchTitle,
+                backgroundColor: AppTheme.dangerRed,
+                foregroundColor: Colors.white,
+                elevation: 3,
+                shape: const CircleBorder(),
+                onPressed: () => SosSheet.show(context),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.emergency_rounded, size: 19),
+                    const SizedBox(height: 1),
+                    Text(
+                      s.sosButtonLabel,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.5,
+                        height: 1.0,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
+            ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
           color: navBg,

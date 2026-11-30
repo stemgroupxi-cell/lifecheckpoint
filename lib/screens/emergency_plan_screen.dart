@@ -65,23 +65,15 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
     super.didChangeDependencies();
     if (!_initialized) {
       final plan = context.read<EmergencyProvider>().emergencyPlan;
-      _householdCtrl = TextEditingController(text: plan.householdName)
-        ..addListener(_markDirty);
-      _addressCtrl = TextEditingController(text: plan.homeAddress)
-        ..addListener(_markDirty);
-      _primaryMeetCtrl = TextEditingController(text: plan.primaryMeetingPoint)
-        ..addListener(_markDirty);
+      _householdCtrl = TextEditingController(text: plan.householdName);
+      _addressCtrl = TextEditingController(text: plan.homeAddress);
+      _primaryMeetCtrl = TextEditingController(text: plan.primaryMeetingPoint);
       _secondarySiteCtrl =
-          TextEditingController(text: plan.secondaryEvacuationSite)
-            ..addListener(_markDirty);
-      _goBagLocCtrl = TextEditingController(text: plan.goBagLocation)
-        ..addListener(_markDirty);
-      _breakerCtrl = TextEditingController(text: plan.mainBreakerLocation)
-        ..addListener(_markDirty);
-      _lpgCtrl = TextEditingController(text: plan.lpgValveLocation)
-        ..addListener(_markDirty);
-      _waterCtrl = TextEditingController(text: plan.waterValveLocation)
-        ..addListener(_markDirty);
+          TextEditingController(text: plan.secondaryEvacuationSite);
+      _goBagLocCtrl = TextEditingController(text: plan.goBagLocation);
+      _breakerCtrl = TextEditingController(text: plan.mainBreakerLocation);
+      _lpgCtrl = TextEditingController(text: plan.lpgValveLocation);
+      _waterCtrl = TextEditingController(text: plan.waterValveLocation);
       _members = List<FamilyMemberProfile>.from(plan.members);
       _syncedPlanTimestamp = plan.lastUpdated;
       _initialized = true;
@@ -119,6 +111,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
     await emergency.saveEmergencyPlan(updated);
     if (mounted) {
       final isSynced = context.read<AuthProvider>().isAuthenticated;
+      final isOnline = isDeviceOnline();
       final isFil = context.read<SettingsProvider>().isFilipino;
       setState(() {
         _syncedPlanTimestamp = updated.lastUpdated;
@@ -128,9 +121,13 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
         SnackBar(
           content: Text(
             isSynced
-                ? (isFil
-                    ? 'Nai-save at na-sync sa cloud ang Family Plan!'
-                    : 'Household Emergency Plan saved & synced to cloud!')
+                ? (isOnline
+                    ? (isFil
+                        ? 'Nai-save at na-sync sa cloud ang Family Plan!'
+                        : 'Household Emergency Plan saved & synced to cloud!')
+                    : (isFil
+                        ? 'Nai-save offline! Magsi-sync sa cloud pagbalik ng signal.'
+                        : 'Saved offline! Will sync to cloud when signal returns.'))
                 : (isFil
                     ? 'Nai-save sa device ang Family Plan!'
                     : 'Household Emergency Plan saved offline!'),
@@ -542,6 +539,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                 ),
                 onTap: () {
                   targetCtrl.text = '${s.name} — ${s.address}';
+                  _markDirty();
                   Navigator.pop(ctx);
                 },
               ),
@@ -886,6 +884,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
     final bodyContent = ResponsiveContainer(
       maxWidth: 860,
       child: ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
         children: [
           if (_hasUnsavedChanges) ...[
@@ -1046,6 +1045,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                 children: [
                   TextField(
                     controller: _householdCtrl,
+                    onChanged: (_) => _markDirty(),
                     decoration: InputDecoration(
                       labelText: isFil
                           ? 'Pangalan ng Pamilya / Household'
@@ -1056,6 +1056,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _addressCtrl,
+                    onChanged: (_) => _markDirty(),
                     decoration: InputDecoration(
                       labelText: isFil
                           ? 'Tirahan / Barangay'
@@ -1066,6 +1067,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _primaryMeetCtrl,
+                    onChanged: (_) => _markDirty(),
                     decoration: InputDecoration(
                       labelText: isFil
                           ? 'Pangunahing Tagpuan (Labas ng Bahay)'
@@ -1084,6 +1086,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _secondarySiteCtrl,
+                    onChanged: (_) => _markDirty(),
                     decoration: InputDecoration(
                       labelText: isFil
                           ? 'Pangalawang Evacuation Center'
@@ -1102,6 +1105,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _goBagLocCtrl,
+                    onChanged: (_) => _markDirty(),
                     decoration: InputDecoration(
                       labelText: isFil
                           ? 'Saan Nakatabi ang Go-Bag'
@@ -1127,6 +1131,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                 children: [
                   TextField(
                     controller: _breakerCtrl,
+                    onChanged: (_) => _markDirty(),
                     decoration: InputDecoration(
                       labelText: isFil
                           ? 'Pangunahing Breaker ng Kuryente'
@@ -1137,6 +1142,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _lpgCtrl,
+                    onChanged: (_) => _markDirty(),
                     decoration: const InputDecoration(
                       labelText: 'LPG Tank / Gas Shutoff Valve',
                       prefixIcon: Icon(Icons.propane_tank_outlined),
@@ -1145,6 +1151,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                   const SizedBox(height: 12),
                   TextField(
                     controller: _waterCtrl,
+                    onChanged: (_) => _markDirty(),
                     decoration: InputDecoration(
                       labelText: isFil
                           ? 'Pangunahing Valve ng Tubig'

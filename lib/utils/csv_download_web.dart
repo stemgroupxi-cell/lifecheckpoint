@@ -18,7 +18,12 @@ bool downloadTextFile({
     web.document.body?.appendChild(anchor);
     anchor.click();
     anchor.remove();
-    web.URL.revokeObjectURL(url);
+    // Defer blob URL cleanup so mobile browsers finish initiating the offline download
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      try {
+        web.URL.revokeObjectURL(url);
+      } catch (_) {}
+    });
     return true;
   } catch (_) {
     return false;
