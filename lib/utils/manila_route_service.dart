@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'location_service.dart';
+import 'pwa_bridge.dart';
 
 class EvacuationRouteResult {
   final List<LatLng> points;
@@ -129,6 +130,9 @@ class ManilaRouteService {
     final cached = _memoryCache[key];
     if (cached != null) {
       return cached;
+    }
+    if (!isDeviceOnline()) {
+      return null;
     }
 
     try {

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
 import '../services/api_client.dart';
 import '../services/offline_sync_queue.dart';
+import '../utils/pwa_bridge.dart';
 
 class AuthProvider extends ChangeNotifier {
   static const String _sessionKey = 'lifecheckpoint_auth_session_v1';
@@ -114,7 +115,7 @@ class AuthProvider extends ChangeNotifier {
     } catch (_) {}
     notifyListeners();
 
-    if (isAuthenticated && !isAdmin && hasCloudEndpoint) {
+    if (isAuthenticated && !isAdmin && hasCloudEndpoint && isDeviceOnline()) {
       syncNow(pushLocalKitFirst: false);
     }
   }
@@ -280,6 +281,11 @@ class AuthProvider extends ChangeNotifier {
   Future<void> enqueueMutation(String type, Map<String, dynamic> payload) async {
     if (isAdmin && type != 'submit_evaluation') return;
     await _queue.enqueue(type, payload);
+    if (!isDeviceOnline()) {
+      _lastSyncError = 'Offline: ${_queue.length} update(s) queued';
+      notifyListeners();
+      return;
+    }
     notifyListeners();
     if (hasCloudEndpoint && (isAuthenticated || type == 'submit_evaluation')) {
       syncNow(pushLocalKitFirst: false);
@@ -294,6 +300,16 @@ class AuthProvider extends ChangeNotifier {
     if (isAdmin) return (ok: true, error: null);
     if (!hasCloudEndpoint) {
       return (ok: false, error: 'No cloud server URL configured.');
+    }
+    if (!isDeviceOnline()) {
+      if (pushLocalKitFirst && isAuthenticated && _kitPayloadReader != null) {
+        await _queue.enqueue('upsert_kit', _kitPayloadReader!());
+      }
+      _lastSyncError = _queue.length > 0
+          ? 'Offline: ${_queue.length} update(s) queued'
+          : 'Offline — saved locally; will sync automatically when online.';
+      notifyListeners();
+      return (ok: false, error: _lastSyncError);
     }
 
     _isSyncing = true;
@@ -457,7 +473,7 @@ class AuthProvider extends ChangeNotifier {
     double lat,
     double lng,
   ) async {
-    if (!hasCloudEndpoint) return null;
+    if (!hasCloudEndpoint || !isDeviceOnline()) return null;
     final res = await _api.request(
       'GET',
       '/telemetry',
@@ -713,19 +729,19 @@ class AuthProvider extends ChangeNotifier {
     );
   }
 
-  Future<List<Map<String, dynamic>>> fetchPublicAdvisories() async {
-    if (!hasCloudEndpoint) return [];
+  Future<List<Map<String, dynamic>>?> fetchPublicAdvisories() async {
+    if (!hasCloudEndpoint || !isDeviceOnline()) return null;
     final res = await _api.request('GET', '/advisories');
     if (res.ok && res.data?['advisories'] is List) {
       return (res.data!['advisories'] as List<dynamic>)
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
     }
-    return [];
+    return null;
   }
 
   Future<List<Map<String, dynamic>>> fetchPublicShelters() async {
-    if (!hasCloudEndpoint) return [];
+    if (!hasCloudEndpoint || !isDeviceOnline()) return [];
     final res = await _api.request('GET', '/shelters', token: _token);
     if (res.ok && res.data?['shelters'] is List) {
       return (res.data!['shelters'] as List<dynamic>)
@@ -737,7 +753,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<List<Map<String, dynamic>>> fetchFloodCorridors() async {
-    if (!hasCloudEndpoint) return [];
+    if (!hasCloudEndpoint || !isDeviceOnline()) return [];
     final res = await _api.request('GET', '/flood-status');
     if (res.ok && res.data?['corridors'] is List) {
       return (res.data!['corridors'] as List<dynamic>)

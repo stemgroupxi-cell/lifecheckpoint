@@ -1,6 +1,6 @@
 // LifeCheckpoint True Offline-First Service Worker
 // Network-First (with fast fallback) for App Shell; Cache-First for CanvasKit, Fonts, Assets & Map Tiles
-const CACHE_NAME = 'lifecheckpoint-pwa-v46';
+const CACHE_NAME = 'lifecheckpoint-pwa-v47';
 const RUNTIME_CACHE_NAME = 'lifecheckpoint-runtime-v1';
 const TILE_CACHE_NAME = 'lifecheckpoint-map-tiles-v1';
 
@@ -151,9 +151,9 @@ self.addEventListener('fetch', (event) => {
           (req.mode === 'navigate' ? await cache.match('./') : undefined);
 
         try {
-          // If we already have a cached copy, don't hang longer than 3.5s on dead Wi-Fi
+          // If we already have a cached copy, don't hang longer than 2s on dead Wi-Fi
           const response = cached
-            ? await networkWithTimeout(req, 3500)
+            ? await networkWithTimeout(req, 2000)
             : await fetch(req);
           if (response && response.status === 200 && response.type === 'basic') {
             cache.put(cacheKey, response.clone()).catch(() => {});

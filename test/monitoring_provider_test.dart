@@ -176,6 +176,38 @@ void main() {
           mon.safetyLog.firstWhere((e) => e['status'] == 'NEED ASSISTANCE');
       expect(sosEntry['acknowledgedBy'], 'Manila DRRMO Officer');
     });
+
+    test('offline/network failure (null advisories) preserves cached DRRM advisories instead of wiping them', () async {
+      final mon = createIsolatedProvider(
+        advisories: [
+          {
+            'id': 'adv-manila-001',
+            'title': 'Critical Typhoon Signal #3',
+            'message': 'Evacuate immediately to Rizal Memorial Sports Complex.',
+            'severity': 'critical',
+            'area': 'City of Manila',
+            'authorName': 'Manila DRRMO',
+            'createdAt': DateTime.now().toIso8601String(),
+          },
+        ],
+      );
+
+      await mon.refreshLiveFeeds();
+      expect(mon.advisories.length, 1);
+      expect(mon.advisories.first.id, 'adv-manila-001');
+      expect(mon.isHazardActive, isTrue);
+
+      // Simulate offline / failed fetch returning null -> must KEEP cached advisory intact
+      mon.advisoriesFetcher = () async => null;
+      await mon.refreshAdvisoriesOnly(notify: true, detectNew: true);
+      expect(mon.advisories.length, 1);
+      expect(mon.advisories.first.id, 'adv-manila-001');
+
+      // Actual server HTTP 200 with empty list [] clears resolved advisories cleanly
+      mon.advisoriesFetcher = () async => [];
+      await mon.refreshAdvisoriesOnly(notify: true, detectNew: true);
+      expect(mon.advisories, isEmpty);
+    });
   });
 
   group('Bilingual Disaster Guides localization', () {

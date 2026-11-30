@@ -294,7 +294,7 @@ class MonitoringProvider extends ChangeNotifier {
 
   Future<Map<String, dynamic>?> Function(double lat, double lng)?
       telemetryProxyFetcher;
-  Future<List<Map<String, dynamic>>> Function()? advisoriesFetcher;
+  Future<List<Map<String, dynamic>>?> Function()? advisoriesFetcher;
   Future<List<Map<String, dynamic>>> Function()? floodCorridorsFetcher;
   Future<String?> Function()? pushPublicKeyFetcher;
   Future<bool> Function(Map<String, dynamic> sub)? pushSubscriber;
@@ -557,6 +557,38 @@ class MonitoringProvider extends ChangeNotifier {
     if (lat != null) _lastLat = lat;
     if (lng != null) _lastLng = lng;
 
+    // Instant offline fallback: preserve cached weather, quakes, advisories & flood corridors with zero network hang
+    if (!isDeviceOnline()) {
+      _isRefreshing = false;
+      _isOfflineMode = true;
+      if (_weather == null && _earthquakes.isEmpty) {
+        _weather = const WeatherSnapshot(
+          temperatureC: 30.0,
+          apparentTemperatureC: 34.0,
+          humidityPct: 72,
+          windSpeedKmh: 14.0,
+          precipitationMm: 0.0,
+          rainChance6hPct: 20,
+          rainExpected6hMm: 0.0,
+          weatherCode: 2,
+          conditionText: 'Partly Cloudy (Offline Reference)',
+        );
+        _earthquakes = [
+          SeismicEvent(
+            id: 'offline_ref_1',
+            magnitude: 3.4,
+            place: 'City of Manila / West Valley Fault Baseline Monitor',
+            time: DateTime.now().subtract(const Duration(hours: 6)),
+            depthKm: 12.0,
+            latitude: 14.5822,
+            longitude: 120.9882,
+          ),
+        ];
+      }
+      notifyListeners();
+      return;
+    }
+
     _isRefreshing = true;
     notifyListeners();
 
@@ -715,10 +747,14 @@ class MonitoringProvider extends ChangeNotifier {
     bool notify = true,
     bool detectNew = false,
   }) async {
-    if (advisoriesFetcher == null || _isPollingAdvisories) return;
+    if (advisoriesFetcher == null || _isPollingAdvisories || !isDeviceOnline()) {
+      return;
+    }
     _isPollingAdvisories = true;
     try {
       final raw = await advisoriesFetcher!();
+      // Preserve cached advisories if the network/API request failed (null)
+      if (raw == null) return;
       final nextAdvisories = raw.map(DrrmAdvisory.fromMap).toList();
       final newlyArrived = <DrrmAdvisory>[];
 
@@ -767,7 +803,7 @@ class MonitoringProvider extends ChangeNotifier {
   }
 
   Future<void> refreshFloodCorridors({bool notify = true}) async {
-    if (floodCorridorsFetcher == null) return;
+    if (floodCorridorsFetcher == null || !isDeviceOnline()) return;
     try {
       final raw = await floodCorridorsFetcher!();
       if (raw.isNotEmpty) {
