@@ -87,12 +87,13 @@ export async function ensureSchema(): Promise<SqlClient> {
   if (!schemaVerified) {
     if (!schemaReadyPromise) {
       schemaReadyPromise = (async () => {
-        const check = await sql`
+        const fastCheck = await sql`
           SELECT
             to_regclass('public.drrm_advisories') AS ready,
             to_regclass('public.push_subscriptions') AS has_push_tables,
             to_regclass('public.flood_corridors') AS has_flood_corridors,
             to_regclass('public.api_rate_limits') AS has_rate_limits,
+            to_regclass('public.admin_audit_logs') AS has_audit_logs,
             EXISTS (
               SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public'
@@ -104,39 +105,100 @@ export async function ensureSchema(): Promise<SqlClient> {
               WHERE table_schema = 'public'
                 AND table_name = 'evacuation_centers'
                 AND column_name = 'current_occupancy'
-            ) AS has_occupancy_col
+            ) AS has_occupancy_col,
+            EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'iso_evaluations'
+                AND column_name = 'respondent_role'
+            ) AS has_eval_role_col
         `;
-        if (!check[0]?.ready) {
-          await runBootstrap(sql);
-        } else {
-          if (!check[0]?.has_auth_hardening_cols) {
-            await sql`
-              ALTER TABLE users
-                ADD COLUMN IF NOT EXISTS password_reset_code_hash TEXT NULL,
-                ADD COLUMN IF NOT EXISTS password_reset_expires_at TIMESTAMPTZ NULL,
-                ADD COLUMN IF NOT EXISTS password_reset_attempts INTEGER NOT NULL DEFAULT 0,
-                ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ NULL,
-                ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1
+
+        const c0 = fastCheck[0];
+        const allReady = Boolean(
+          c0?.ready &&
+          c0?.has_push_tables &&
+          c0?.has_flood_corridors &&
+          c0?.has_rate_limits &&
+          c0?.has_audit_logs &&
+          c0?.has_auth_hardening_cols &&
+          c0?.has_occupancy_col &&
+          c0?.has_eval_role_col,
+        );
+
+        if (!allReady) {
+          // Serialize DDL across concurrent serverless cold starts via transaction advisory lock
+          await sql.begin(async (tx) => {
+            const q = tx as unknown as SqlClient;
+            await q`SELECT pg_advisory_xact_lock(48291037)`;
+            const check = await q`
+              SELECT
+                to_regclass('public.drrm_advisories') AS ready,
+                to_regclass('public.push_subscriptions') AS has_push_tables,
+                to_regclass('public.flood_corridors') AS has_flood_corridors,
+                to_regclass('public.api_rate_limits') AS has_rate_limits,
+                to_regclass('public.admin_audit_logs') AS has_audit_logs,
+                EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'users'
+                    AND column_name = 'token_version'
+                ) AS has_auth_hardening_cols,
+                EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'evacuation_centers'
+                    AND column_name = 'current_occupancy'
+                ) AS has_occupancy_col,
+                EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'iso_evaluations'
+                    AND column_name = 'respondent_role'
+                ) AS has_eval_role_col
             `;
-          }
-          if (!check[0]?.has_occupancy_col) {
-            await sql`
-              ALTER TABLE evacuation_centers
-                ADD COLUMN IF NOT EXISTS current_occupancy INTEGER NOT NULL DEFAULT 0 CHECK (current_occupancy >= 0)
-            `;
-          }
-          if (!check[0]?.has_push_tables) {
-            await ensurePushTables(sql);
-          } else {
-            await sql`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (user_id)`.catch(() => {});
-            await sql`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC)`.catch(() => {});
-          }
-          if (!check[0]?.has_flood_corridors) {
-            await ensureFloodCorridorsTable(sql);
-          }
-          if (!check[0]?.has_rate_limits) {
-            await ensureRateLimitsTable(sql);
-          }
+            if (!check[0]?.ready) {
+              await runBootstrap(q);
+            } else {
+              if (!check[0]?.has_auth_hardening_cols) {
+                await q`
+                  ALTER TABLE users
+                    ADD COLUMN IF NOT EXISTS password_reset_code_hash TEXT NULL,
+                    ADD COLUMN IF NOT EXISTS password_reset_expires_at TIMESTAMPTZ NULL,
+                    ADD COLUMN IF NOT EXISTS password_reset_attempts INTEGER NOT NULL DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ NULL,
+                    ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1
+                `;
+              }
+              if (!check[0]?.has_occupancy_col) {
+                await q`
+                  ALTER TABLE evacuation_centers
+                    ADD COLUMN IF NOT EXISTS current_occupancy INTEGER NOT NULL DEFAULT 0 CHECK (current_occupancy >= 0)
+                `;
+              }
+              if (!check[0]?.has_eval_role_col) {
+                await q`
+                  ALTER TABLE iso_evaluations
+                    ADD COLUMN IF NOT EXISTS respondent_role TEXT NOT NULL DEFAULT 'resident'
+                `;
+              }
+              if (!check[0]?.has_push_tables) {
+                await ensurePushTables(q);
+              } else {
+                await q`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (user_id)`;
+                await q`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC)`;
+              }
+              if (!check[0]?.has_flood_corridors) {
+                await ensureFloodCorridorsTable(q);
+              }
+              if (!check[0]?.has_rate_limits) {
+                await ensureRateLimitsTable(q);
+              }
+              if (!check[0]?.has_audit_logs) {
+                await ensureAdminAuditTable(q);
+              }
+            }
+          });
         }
         schemaVerified = true;
         lastHealthyAt = Date.now();
@@ -151,6 +213,12 @@ export async function ensureSchema(): Promise<SqlClient> {
     lastHealthyAt = Date.now();
   }
   return sql;
+}
+
+async function safeRevokeTable(sql: SqlClient, tableName: string): Promise<void> {
+  await sql.unsafe(
+    `DO $$ BEGIN REVOKE ALL ON TABLE ${tableName} FROM anon, authenticated; EXCEPTION WHEN undefined_object THEN NULL; END $$;`,
+  );
 }
 
 async function ensurePushTables(sql: SqlClient): Promise<void> {
@@ -176,10 +244,10 @@ async function ensurePushTables(sql: SqlClient): Promise<void> {
 
   await sql`ALTER TABLE push_vapid_keys ENABLE ROW LEVEL SECURITY`;
   await sql`ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY`;
-  await sql`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (user_id)`.catch(() => {});
-  await sql`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC)`.catch(() => {});
-  await sql`REVOKE ALL ON TABLE push_vapid_keys FROM anon, authenticated`.catch(() => {});
-  await sql`REVOKE ALL ON TABLE push_subscriptions FROM anon, authenticated`.catch(() => {});
+  await sql`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (user_id)`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_push_subscriptions_updated ON push_subscriptions (updated_at DESC)`;
+  await safeRevokeTable(sql, 'push_vapid_keys');
+  await safeRevokeTable(sql, 'push_subscriptions');
 }
 
 async function ensureFloodCorridorsTable(sql: SqlClient): Promise<void> {
@@ -196,7 +264,7 @@ async function ensureFloodCorridorsTable(sql: SqlClient): Promise<void> {
     )
   `;
   await sql`ALTER TABLE flood_corridors ENABLE ROW LEVEL SECURITY`;
-  await sql`REVOKE ALL ON TABLE flood_corridors FROM anon, authenticated`.catch(() => {});
+  await safeRevokeTable(sql, 'flood_corridors');
   await sql`
     INSERT INTO flood_corridors (id, corridor, district, nearest_shelter, status, notes, updated_by) VALUES
       ('manila_espana_dapitan', 'España Blvd & Dapitan St.', 'Sampaloc', 'Dapitan Sports Complex', 'passable', 'All lanes passable to all types of vehicles.', 'Manila DRRMO'),
@@ -216,9 +284,27 @@ async function ensureRateLimitsTable(sql: SqlClient): Promise<void> {
       hit_count INTEGER NOT NULL DEFAULT 1
     )
   `;
-  await sql`CREATE INDEX IF NOT EXISTS idx_api_rate_limits_window ON api_rate_limits (window_start)`.catch(() => {});
+  await sql`CREATE INDEX IF NOT EXISTS idx_api_rate_limits_window ON api_rate_limits (window_start)`;
   await sql`ALTER TABLE api_rate_limits ENABLE ROW LEVEL SECURITY`;
-  await sql`REVOKE ALL ON TABLE api_rate_limits FROM anon, authenticated`.catch(() => {});
+  await safeRevokeTable(sql, 'api_rate_limits');
+}
+
+async function ensureAdminAuditTable(sql: SqlClient): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      actor_name TEXT NOT NULL DEFAULT 'DRRM Admin',
+      actor_email TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL DEFAULT '',
+      summary TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created ON admin_audit_logs (created_at DESC)`;
+  await sql`ALTER TABLE admin_audit_logs ENABLE ROW LEVEL SECURITY`;
+  await safeRevokeTable(sql, 'admin_audit_logs');
 }
 
 async function runBootstrap(sql: SqlClient): Promise<void> {
@@ -343,6 +429,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       household_id UUID REFERENCES households(id) ON DELETE SET NULL,
       respondent_label TEXT NOT NULL DEFAULT 'Anonymous Household',
+      respondent_role TEXT NOT NULL DEFAULT 'resident',
       platform TEXT NOT NULL DEFAULT 'web',
       functionality_score INTEGER NOT NULL CHECK (functionality_score BETWEEN 1 AND 5),
       usability_score INTEGER NOT NULL CHECK (usability_score BETWEEN 1 AND 5),
@@ -372,6 +459,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
   await ensurePushTables(sql);
   await ensureFloodCorridorsTable(sql);
   await ensureRateLimitsTable(sql);
+  await ensureAdminAuditTable(sql);
 
   await sql`
     INSERT INTO evacuation_centers (

@@ -1176,3 +1176,136 @@ test('Shelter live occupancy, dynamic Manila flood corridors, and household memb
   });
   assert.equal(membersAfter.json.members.length, 1);
 });
+
+test('OWASP password policy, RA 10173 JSON export, Admin Audit Trail + systemHealth, and ISO 25010 SD/role statistics', async () => {
+  const store = new InMemoryStore();
+
+  // 1. OWASP password complexity blocks weak passwords
+  for (const weak of ['123456', 'abcdefgh', '12345678', 'abc123']) {
+    const res = await callApi(store, '/auth/register', {
+      method: 'POST',
+      body: {
+        email: `weak.${weak}@manila.ph`,
+        password: weak,
+        fullName: 'Weak Test',
+      },
+    });
+    assert.equal(res.status, 400);
+  }
+
+  // Strong password (8+ chars, letter + number) succeeds
+  const reg = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'resident.export@manila.ph',
+      password: 'Manila2026',
+      fullName: 'Maria Cruz',
+      householdName: 'Cruz Family Manila',
+    },
+  });
+  assert.equal(reg.status, 201);
+
+  // 2. RA 10173 Section 18 portable JSON export
+  const exportRes = await callApi(store, '/households/export', {
+    token: reg.json.token,
+  });
+  assert.equal(exportRes.status, 200);
+  assert.equal(exportRes.json.schemaVersion, 1);
+  assert.ok(exportRes.json.complianceNotice.includes('10173'));
+  assert.equal(exportRes.json.household.name, 'Cruz Family Manila');
+  assert.equal(exportRes.json.account.email, 'resident.export@manila.ph');
+
+  // 3. Admin mutations create immutable audit logs & export CSV
+  const occRes = await callApi(store, '/shelters/manila_rizal_memorial', {
+    method: 'PATCH',
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+    body: { currentOccupancy: 350 },
+  });
+  assert.equal(occRes.status, 200);
+
+  const floodRes = await callApi(store, '/admin/flood-status/manila_taft_un_quirino', {
+    method: 'PATCH',
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+    body: { status: 'gutter_deep', notes: 'Slow moving traffic near PGH' },
+  });
+  assert.equal(floodRes.status, 200);
+
+  // 4. ISO/IEC 25010 evaluations with roles -> verify SD, verbal interpretation, distributions & CSV
+  const e1 = await callApi(store, '/evaluations', {
+    method: 'POST',
+    body: {
+      respondentLabel: 'Resident A',
+      respondentRole: 'resident',
+      functionalityScore: 5,
+      usabilityScore: 4,
+      reliabilityScore: 5,
+      effectivenessScore: 5,
+      readinessPercentage: 85,
+    },
+  });
+  assert.equal(e1.status, 201);
+  assert.equal(e1.json.evaluation.respondentRole, 'resident');
+
+  const e2 = await callApi(store, '/evaluations', {
+    method: 'POST',
+    body: {
+      respondentLabel: 'DRRM Officer B',
+      respondentRole: 'drrm',
+      functionalityScore: 4,
+      usabilityScore: 5,
+      reliabilityScore: 4,
+      effectivenessScore: 4,
+      readinessPercentage: 92,
+    },
+  });
+  assert.equal(e2.status, 201);
+  assert.equal(e2.json.evaluation.respondentRole, 'drrm');
+
+  const e3 = await callApi(store, '/evaluations', {
+    method: 'POST',
+    body: {
+      respondentLabel: 'Panelist C',
+      respondentRole: 'it_expert',
+      functionalityScore: 5,
+      usabilityScore: 5,
+      reliabilityScore: 5,
+      effectivenessScore: 4,
+      readinessPercentage: 90,
+    },
+  });
+  assert.equal(e3.status, 201);
+
+  const overview = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+  });
+  assert.equal(overview.status, 200);
+  assert.equal(overview.json.systemHealth.databaseConnected, true);
+  assert.equal(overview.json.systemHealth.rateLimitActive, true);
+  assert.ok(overview.json.auditLogs.length >= 2);
+  assert.equal(overview.json.auditLogs[0].action, 'UPDATE_FLOOD_CORRIDOR');
+  assert.equal(overview.json.auditLogs[1].action, 'UPDATE_SHELTER');
+
+  const evalSum = overview.json.evaluationSummary;
+  assert.equal(evalSum.totalRespondents, 3);
+  assert.equal(evalSum.byRole.resident, 1);
+  assert.equal(evalSum.byRole.drrm, 1);
+  assert.equal(evalSum.byRole.it_expert, 1);
+  assert.ok(evalSum.standardDeviations.functionality > 0);
+  assert.equal(evalSum.interpretations.overall, 'Highly Acceptable');
+  assert.equal(evalSum.scoreDistributions.functionality[4], 2); // two '5' scores
+
+  const auditCsv = await callApi(store, '/admin/audit-logs/export', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+  });
+  assert.equal(auditCsv.status, 200);
+  assert.ok(auditCsv.text.includes('UPDATE_FLOOD_CORRIDOR'));
+  assert.ok(auditCsv.text.includes('UPDATE_SHELTER'));
+
+  const evalCsv = await callApi(store, '/evaluations/export', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+  });
+  assert.equal(evalCsv.status, 200);
+  assert.ok(evalCsv.text.includes('respondent_role'));
+  assert.ok(evalCsv.text.includes('verbal_interpretation'));
+  assert.ok(evalCsv.text.includes('it_expert'));
+});

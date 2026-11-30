@@ -51,3 +51,5 @@ Future<bool> setCameraTorch(bool enabled, {bool keepStream = false}) async =>
 void stopCameraTorch() {}
 
 bool printHtmlDocument(String html) => false;
+
+Future<String?> pickTextFile({String accept = '.json'}) async => null;

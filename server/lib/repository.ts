@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ensureSchema } from './db.js';
 import { getEnv } from './env.js';
 import type {
+  AdminAuditLogRecord,
   AdminCheckinItem,
   AdminHouseholdSummary,
   AdminOverviewData,
@@ -18,6 +19,7 @@ import type {
   KitItemRecord,
   PushSubscriptionRecord,
   RateLimitResult,
+  RespondentRole,
   SafetyCheckinRecord,
   SyncBundle,
   TelemetryCacheRecord,
@@ -194,6 +196,16 @@ export interface DataStore {
     maxRequests: number,
     windowMs: number,
   ): Promise<RateLimitResult>;
+
+  recordAdminAudit(input: {
+    actorName: string;
+    actorEmail: string;
+    action: string;
+    targetType: string;
+    targetId: string;
+    summary: string;
+  }): Promise<AdminAuditLogRecord>;
+  getAdminAuditLogs(limit?: number): Promise<AdminAuditLogRecord[]>;
 }
 
 function toIso(val: unknown): string {
@@ -355,11 +367,18 @@ function mapFloodCorridorRow(row: Record<string, unknown>): FloodCorridorRecord 
   };
 }
 
+function normalizeRespondentRole(raw: unknown): RespondentRole {
+  const val = String(raw ?? 'resident').trim().toLowerCase();
+  if (val === 'drrm' || val === 'it_expert' || val === 'other') return val;
+  return 'resident';
+}
+
 function mapEvaluationRow(row: Record<string, unknown>): IsoEvaluationRecord {
   return {
     id: String(row.id),
     householdId: row.household_id ? String(row.household_id) : null,
     respondentLabel: String(row.respondent_label ?? 'Anonymous Household'),
+    respondentRole: normalizeRespondentRole(row.respondent_role),
     platform: String(row.platform ?? 'web'),
     functionalityScore: Number(row.functionality_score),
     usabilityScore: Number(row.usability_score),
@@ -368,6 +387,19 @@ function mapEvaluationRow(row: Record<string, unknown>): IsoEvaluationRecord {
     readinessPercentage: Number(row.readiness_percentage ?? 0),
     rawCompletionPercentage: Number(row.raw_completion_percentage ?? 0),
     comments: String(row.comments ?? ''),
+    createdAt: toIso(row.created_at),
+  };
+}
+
+function mapAuditLogRow(row: Record<string, unknown>): AdminAuditLogRecord {
+  return {
+    id: String(row.id),
+    actorName: String(row.actor_name ?? 'DRRM Admin'),
+    actorEmail: String(row.actor_email ?? ''),
+    action: String(row.action ?? ''),
+    targetType: String(row.target_type ?? ''),
+    targetId: String(row.target_id ?? ''),
+    summary: String(row.summary ?? ''),
     createdAt: toIso(row.created_at),
   };
 }
@@ -1043,14 +1075,16 @@ export class PostgresStore implements DataStore {
 
   async createEvaluation(input: IsoEvaluationInput): Promise<IsoEvaluationRecord> {
     const sql = await ensureSchema();
+    const role = normalizeRespondentRole(input.respondentRole);
     const rows = await sql`
       INSERT INTO iso_evaluations (
-        household_id, respondent_label, platform,
+        household_id, respondent_label, respondent_role, platform,
         functionality_score, usability_score, reliability_score, effectiveness_score,
         readiness_percentage, raw_completion_percentage, comments
       ) VALUES (
         ${input.householdId},
         ${input.respondentLabel},
+        ${role},
         ${input.platform},
         ${input.functionalityScore},
         ${input.usabilityScore},
@@ -1074,6 +1108,7 @@ export class PostgresStore implements DataStore {
   }
 
   async getAdminOverview(): Promise<AdminOverviewData> {
+    const startedAt = Date.now();
     const sql = await ensureSchema();
     const rows = await sql`
       SELECT
@@ -1085,6 +1120,8 @@ export class PostgresStore implements DataStore {
         (SELECT COUNT(*)::int FROM safety_checkins c LEFT JOIN users u ON u.id = c.user_id WHERE COALESCE(u.role, 'household') = 'household' AND c.acknowledged_at IS NULL AND (UPPER(c.status) LIKE '%ASSIST%' OR UPPER(c.status) LIKE '%HELP%')) AS checkins_needing_help,
         (SELECT COUNT(*)::int FROM iso_evaluations) AS evaluations_total,
         (SELECT COUNT(*)::int FROM drrm_advisories WHERE is_active = TRUE) AS active_advisories,
+        (SELECT COUNT(*)::int FROM push_subscriptions) AS push_subscribers_count,
+        (SELECT COUNT(*)::int FROM admin_audit_logs) AS audit_log_count,
         COALESCE((
           SELECT json_agg(row_to_json(t))
           FROM (
@@ -1189,15 +1226,25 @@ export class PostgresStore implements DataStore {
             SELECT * FROM flood_corridors
             ORDER BY corridor ASC
           ) f_row
-        ), '[]'::json) AS flood_corridors_json
+        ), '[]'::json) AS flood_corridors_json,
+        COALESCE((
+          SELECT json_agg(row_to_json(l_row))
+          FROM (
+            SELECT * FROM admin_audit_logs
+            ORDER BY created_at DESC
+            LIMIT 60
+          ) l_row
+        ), '[]'::json) AS audit_logs_json
     `;
 
+    const dbLatencyMs = Math.max(1, Date.now() - startedAt);
     const c = (rows[0] ?? {}) as Record<string, unknown>;
     const hhRows = parseJsonArray<Record<string, unknown>>(c.households_json);
     const checkinRows = parseJsonArray<Record<string, unknown>>(c.checkins_json);
     const shelterRows = parseJsonArray<Record<string, unknown>>(c.shelters_json);
     const advisoryRows = parseJsonArray<Record<string, unknown>>(c.advisories_json);
     const floodRows = parseJsonArray<Record<string, unknown>>(c.flood_corridors_json);
+    const auditRows = parseJsonArray<Record<string, unknown>>(c.audit_logs_json);
 
     const households: AdminHouseholdSummary[] = hhRows.map((row) => {
       const profile = parseJsonObject<HouseholdProfileData>(
@@ -1258,6 +1305,15 @@ export class PostgresStore implements DataStore {
       shelters: shelterRows.map(mapShelterRow),
       advisories: advisoryRows.map(mapAdvisoryRow),
       floodCorridors: floodRows.map(mapFloodCorridorRow),
+      auditLogs: auditRows.map(mapAuditLogRow),
+      systemHealth: {
+        databaseConnected: true,
+        dbLatencyMs,
+        pushSubscribersCount: Number(c.push_subscribers_count ?? 0),
+        rateLimitActive: true,
+        auditLogCount: Number(c.audit_log_count ?? auditRows.length),
+        serverTime: new Date().toISOString(),
+      },
     };
   }
 
@@ -1456,6 +1512,42 @@ export class PostgresStore implements DataStore {
       retryAfterSeconds: allowed ? 0 : retryAfter,
     };
   }
+
+  async recordAdminAudit(input: {
+    actorName: string;
+    actorEmail: string;
+    action: string;
+    targetType: string;
+    targetId: string;
+    summary: string;
+  }): Promise<AdminAuditLogRecord> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      INSERT INTO admin_audit_logs (
+        actor_name, actor_email, action, target_type, target_id, summary
+      ) VALUES (
+        ${input.actorName.slice(0, 100)},
+        ${input.actorEmail.slice(0, 160)},
+        ${input.action.slice(0, 60)},
+        ${input.targetType.slice(0, 40)},
+        ${input.targetId.slice(0, 120)},
+        ${input.summary.slice(0, 400)}
+      )
+      RETURNING *
+    `;
+    return mapAuditLogRow(rows[0]);
+  }
+
+  async getAdminAuditLogs(limit = 100): Promise<AdminAuditLogRecord[]> {
+    const sql = await ensureSchema();
+    const safeLimit = Math.max(1, Math.min(500, Math.round(limit)));
+    const rows = await sql`
+      SELECT * FROM admin_audit_logs
+      ORDER BY created_at DESC
+      LIMIT ${safeLimit}
+    `;
+    return rows.map(mapAuditLogRow);
+  }
 }
 
 export class InMemoryStore implements DataStore {
@@ -1471,6 +1563,7 @@ export class InMemoryStore implements DataStore {
   private pushSubscriptions = new Map<string, PushSubscriptionRecord>();
   private floodCorridors = new Map<string, FloodCorridorRecord>();
   private rateLimits = new Map<string, { count: number; windowStartMs: number }>();
+  private auditLogs: AdminAuditLogRecord[] = [];
 
   constructor() {
     const seeds: EvacuationCenterRecord[] = [
@@ -2009,6 +2102,7 @@ export class InMemoryStore implements DataStore {
   async createEvaluation(input: IsoEvaluationInput): Promise<IsoEvaluationRecord> {
     const rec: IsoEvaluationRecord = {
       ...input,
+      respondentRole: normalizeRespondentRole(input.respondentRole),
       id: randomUUID(),
       createdAt: new Date().toISOString(),
     };
@@ -2133,6 +2227,15 @@ export class InMemoryStore implements DataStore {
       shelters: allShelters,
       advisories: allAdvisories,
       floodCorridors: await this.getFloodCorridors(),
+      auditLogs: this.auditLogs.slice(0, 60),
+      systemHealth: {
+        databaseConnected: true,
+        dbLatencyMs: 1,
+        pushSubscribersCount: this.pushSubscriptions.size,
+        rateLimitActive: true,
+        auditLogCount: this.auditLogs.length,
+        serverTime: new Date().toISOString(),
+      },
     };
   }
 
@@ -2248,6 +2351,33 @@ export class InMemoryStore implements DataStore {
       remaining: Math.max(0, maxRequests - existing.count),
       retryAfterSeconds,
     };
+  }
+
+  async recordAdminAudit(input: {
+    actorName: string;
+    actorEmail: string;
+    action: string;
+    targetType: string;
+    targetId: string;
+    summary: string;
+  }): Promise<AdminAuditLogRecord> {
+    const rec: AdminAuditLogRecord = {
+      id: randomUUID(),
+      actorName: input.actorName.slice(0, 100),
+      actorEmail: input.actorEmail.slice(0, 160),
+      action: input.action.slice(0, 60),
+      targetType: input.targetType.slice(0, 40),
+      targetId: input.targetId.slice(0, 120),
+      summary: input.summary.slice(0, 400),
+      createdAt: new Date().toISOString(),
+    };
+    this.auditLogs.unshift(rec);
+    return rec;
+  }
+
+  async getAdminAuditLogs(limit = 100): Promise<AdminAuditLogRecord[]> {
+    const safeLimit = Math.max(1, Math.min(500, Math.round(limit)));
+    return this.auditLogs.slice(0, safeLimit);
   }
 }
 

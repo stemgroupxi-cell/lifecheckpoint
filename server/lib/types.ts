@@ -136,9 +136,12 @@ export interface TelemetryCacheRecord {
   fetchedAt: string;
 }
 
+export type RespondentRole = 'resident' | 'drrm' | 'it_expert' | 'other';
+
 export interface IsoEvaluationInput {
   householdId: string | null;
   respondentLabel: string;
+  respondentRole?: RespondentRole;
   platform: string;
   functionalityScore: number;
   usabilityScore: number;
@@ -151,7 +154,28 @@ export interface IsoEvaluationInput {
 
 export interface IsoEvaluationRecord extends IsoEvaluationInput {
   id: string;
+  respondentRole: RespondentRole;
   createdAt: string;
+}
+
+export interface AdminAuditLogRecord {
+  id: string;
+  actorName: string;
+  actorEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  summary: string;
+  createdAt: string;
+}
+
+export interface SystemHealthSnapshot {
+  databaseConnected: boolean;
+  dbLatencyMs: number;
+  pushSubscribersCount: number;
+  rateLimitActive: boolean;
+  auditLogCount: number;
+  serverTime: string;
 }
 
 export interface SyncBundle {
@@ -211,4 +235,6 @@ export interface AdminOverviewData {
   shelters: EvacuationCenterRecord[];
   advisories: DrrmAdvisoryRecord[];
   floodCorridors: FloodCorridorRecord[];
+  auditLogs: AdminAuditLogRecord[];
+  systemHealth: SystemHealthSnapshot;
 }

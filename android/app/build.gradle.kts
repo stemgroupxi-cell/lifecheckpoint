@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.eac.lifecheckpoint.life_checkpoint"
+    namespace = "com.lifecheckpoint.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 

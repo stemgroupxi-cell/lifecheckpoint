@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS iso_evaluations (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   household_id UUID REFERENCES households(id) ON DELETE SET NULL,
   respondent_label TEXT NOT NULL DEFAULT 'Anonymous Household',
+  respondent_role TEXT NOT NULL DEFAULT 'resident',
   platform TEXT NOT NULL DEFAULT 'web',
   functionality_score INTEGER NOT NULL CHECK (functionality_score BETWEEN 1 AND 5),
   usability_score INTEGER NOT NULL CHECK (usability_score BETWEEN 1 AND 5),
@@ -176,6 +177,20 @@ CREATE TABLE IF NOT EXISTS api_rate_limits (
 CREATE INDEX IF NOT EXISTS idx_api_rate_limits_window
   ON api_rate_limits (window_start);
 
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  actor_name TEXT NOT NULL DEFAULT 'DRRM Admin',
+  actor_email TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created
+  ON admin_audit_logs (created_at DESC);
+
 -- Enable RLS & revoke direct anon/authenticated PostgREST privileges;
 -- server-side API functions connect securely using SUPABASE_DB_URL.
 ALTER TABLE households ENABLE ROW LEVEL SECURITY;
@@ -190,6 +205,7 @@ ALTER TABLE push_vapid_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE flood_corridors ENABLE ROW LEVEL SECURITY;
 ALTER TABLE api_rate_limits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_audit_logs ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON TABLE households FROM anon, authenticated;
 REVOKE ALL ON TABLE users FROM anon, authenticated;
@@ -203,6 +219,7 @@ REVOKE ALL ON TABLE push_vapid_keys FROM anon, authenticated;
 REVOKE ALL ON TABLE push_subscriptions FROM anon, authenticated;
 REVOKE ALL ON TABLE flood_corridors FROM anon, authenticated;
 REVOKE ALL ON TABLE api_rate_limits FROM anon, authenticated;
+REVOKE ALL ON TABLE admin_audit_logs FROM anon, authenticated;
 
 -- Seed Official City of Manila Evacuation Centers
 INSERT INTO evacuation_centers (

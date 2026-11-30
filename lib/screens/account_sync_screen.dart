@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -9,6 +10,8 @@ import '../providers/kit_provider.dart';
 import '../providers/monitoring_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/app_theme.dart';
+import '../utils/csv_download.dart';
+import '../utils/pwa_bridge.dart';
 import '../widgets/privacy_notice_dialog.dart';
 import '../widgets/responsive_container.dart';
 import 'admin_dashboard_screen.dart';
@@ -195,6 +198,84 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
     );
   }
 
+  bool _isStrongPassword(String password) {
+    return password.length >= 8 &&
+        password.length <= 128 &&
+        RegExp(r'[A-Za-z]').hasMatch(password) &&
+        RegExp(r'\d').hasMatch(password);
+  }
+
+  Widget _buildPasswordStrengthMeter(
+    String password,
+    bool isFil,
+    Color subtleText,
+  ) {
+    if (password.isEmpty) return const SizedBox.shrink();
+    final hasLen = password.length >= 8;
+    final hasLetter = RegExp(r'[A-Za-z]').hasMatch(password);
+    final hasDigit = RegExp(r'\d').hasMatch(password);
+    final hasExtra =
+        password.length >= 12 || RegExp(r'[^A-Za-z0-9]').hasMatch(password);
+    int score = 0;
+    if (hasLen) score++;
+    if (hasLetter) score++;
+    if (hasDigit) score++;
+    if (hasExtra) score++;
+
+    final Color barColor;
+    final String label;
+    if (!hasLen || !hasLetter || !hasDigit) {
+      barColor = AppTheme.dangerRed;
+      label = isFil ? 'Mahina' : 'Weak';
+    } else if (score >= 4) {
+      barColor = AppTheme.safeGreen;
+      label = isFil ? 'Malakas' : 'Strong';
+    } else {
+      barColor = AppTheme.warningAmber;
+      label = isFil ? 'Katamtaman' : 'Good';
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: (score / 4.0).clamp(0.15, 1.0),
+                    minHeight: 5,
+                    color: barColor,
+                    backgroundColor: barColor.withAlpha(35),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: barColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '${hasLen ? '✓' : '○'} 8+ ${isFil ? 'karakter' : 'chars'}  •  '
+            '${hasLetter ? '✓' : '○'} ${isFil ? 'Letra' : 'Letter'}  •  '
+            '${hasDigit ? '✓' : '○'} ${isFil ? 'Numero' : 'Number'}',
+            style: TextStyle(fontSize: 11.5, color: subtleText),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _submitAuth(AuthProvider auth, bool isFil) async {
     final email = _emailCtrl.text.trim();
     final password = _passwordCtrl.text;
@@ -224,11 +305,11 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
       );
       return;
     }
-    if (_isRegisterMode && password.length < 6) {
+    if (_isRegisterMode && !_isStrongPassword(password)) {
       _showSnack(
         isFil
-            ? 'Ang password ay dapat hindi bababa sa 6 na karakter.'
-            : 'Password must be at least 6 characters.',
+            ? 'Ang password ay dapat may 8+ karakter na may letra at numero.'
+            : 'Password must be at least 8 characters with a letter and a number.',
         isError: true,
       );
       return;
@@ -467,6 +548,15 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
             const SizedBox(height: 16),
 
             // 3. Data Privacy & User Rights (RA 10173)
+            _buildAccessibilityCard(
+              settings,
+              isDark,
+              isFil,
+              headingColor,
+              subtleText,
+              accentNavy,
+            ),
+            const SizedBox(height: 12),
             _buildPrivacyComplianceCard(
               auth,
               isFil,
@@ -972,15 +1062,20 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
             TextField(
               controller: _passwordCtrl,
               obscureText: _obscurePassword,
+              onChanged: (_) {
+                if (_isRegisterMode) setState(() {});
+              },
               onSubmitted: (_) {
                 if (!_isRegisterMode && !_isSubmitting) {
                   _submitAuth(auth, isFil);
                 }
               },
               decoration: InputDecoration(
-                labelText: isFil
-                    ? 'Password (hindi bababa sa 6 na karakter) *'
-                    : 'Password (at least 6 characters) *',
+                labelText: _isRegisterMode
+                    ? (isFil
+                        ? 'Password (8+ karakter, letra at numero) *'
+                        : 'Password (8+ chars, letter & number) *')
+                    : (isFil ? 'Password *' : 'Password *'),
                 suffixIcon: IconButton(
                   icon: Icon(
                     _obscurePassword
@@ -995,6 +1090,12 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                 ),
               ),
             ),
+            if (_isRegisterMode)
+              _buildPasswordStrengthMeter(
+                _passwordCtrl.text,
+                isFil,
+                subtleText,
+              ),
             if (!_isRegisterMode) ...[
               const SizedBox(height: 4),
               Align(
@@ -1100,6 +1201,262 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
     );
   }
 
+  Widget _buildAccessibilityCard(
+    SettingsProvider settings,
+    bool isDark,
+    bool isFil,
+    Color headingColor,
+    Color subtleText,
+    Color accentNavy,
+  ) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.accessibility_new_rounded, color: accentNavy),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    isFil
+                        ? 'Accessibility at Display (Senior / PWD)'
+                        : 'Accessibility & Display (Senior / PWD)',
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      color: headingColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                isFil ? 'Malaking Teksto (Large Text 1.18×)' : 'Large Text Mode (1.18×)',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: headingColor,
+                ),
+              ),
+              subtitle: Text(
+                isFil
+                    ? 'Mas malinaw basahin para sa senior citizens at tuwing blackout.'
+                    : 'Increases text scale for seniors, low-vision users, and blackout reading.',
+                style: TextStyle(fontSize: 12.5, color: subtleText),
+              ),
+              value: settings.isLargeText,
+              onChanged: (_) => settings.toggleLargeText(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exportMyDataJson(AuthProvider auth, bool isFil) async {
+    String? jsonContent;
+    if (auth.isAuthenticated && !auth.isAdmin) {
+      final res = await auth.exportHouseholdDataJson();
+      if (res.ok && res.jsonText != null && res.jsonText!.isNotEmpty) {
+        jsonContent = res.jsonText;
+      }
+    }
+    if (jsonContent == null) {
+      if (!mounted) return;
+      final kit = context.read<KitProvider>();
+      final emergency = context.read<EmergencyProvider>();
+      final monitoring = context.read<MonitoringProvider>();
+      final kitPayload = kit.exportSyncPayload();
+      final customShelters = emergency.allEvacuationCenters
+          .where((c) => emergency.isCustomCenter(c.id))
+          .map(
+            (c) => {
+              'id': c.id,
+              'name': c.name,
+              'address': c.address,
+              'city': c.city,
+              'latitude': c.latitude,
+              'longitude': c.longitude,
+              'contactPerson': c.contactPerson,
+              'contactNumber': c.contactNumber,
+              'capacityPeople': c.capacityPeople,
+              'isOpen': c.isOpen,
+              'facilities': c.facilities,
+              'isOfficial': false,
+            },
+          )
+          .toList();
+      final localBundle = {
+        'schemaVersion': 1,
+        'application': 'LifeCheckpoint (City of Manila)',
+        'complianceNotice':
+            'Exported under Republic Act No. 10173 (Data Privacy Act of 2012, Section 18 — Right to Data Portability).',
+        'exportedAt': DateTime.now().toIso8601String(),
+        'household': {
+          'name': auth.householdName ?? emergency.emergencyPlan.householdName,
+          'profile': kitPayload['profile'],
+          'expiryAlertDays': kitPayload['expiryAlertDays'],
+        },
+        'emergencyPlan': emergency.emergencyPlan.toMap(),
+        'kitItems': kitPayload['items'],
+        'safetyCheckins': monitoring.safetyLog,
+        'customShelters': customShelters,
+      };
+      jsonContent = const JsonEncoder.withIndent('  ').convert(localBundle);
+    }
+
+    final now = DateTime.now();
+    final stamp =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+    final downloaded = downloadTextFile(
+      filename: 'lifecheckpoint_backup_$stamp.json',
+      content: jsonContent,
+      mimeType: 'application/json;charset=utf-8',
+    );
+    if (!downloaded) {
+      await Clipboard.setData(ClipboardData(text: jsonContent));
+    }
+    if (!mounted) return;
+    _showSnack(
+      downloaded
+          ? (isFil
+              ? 'Na-download na ang iyong portable JSON backup (RA 10173)!'
+              : 'Portable JSON data backup downloaded (RA 10173 Section 18)!')
+          : (isFil
+              ? 'Nakopya ang iyong JSON backup sa clipboard.'
+              : 'JSON data backup copied to clipboard.'),
+    );
+  }
+
+  Future<void> _restoreBackupJson(AuthProvider auth, bool isFil) async {
+    String? raw = await pickTextFile(accept: '.json,application/json');
+    if ((raw == null || raw.trim().isEmpty) && mounted) {
+      final pasteCtrl = TextEditingController();
+      raw = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            isFil ? 'I-restore ang JSON Backup' : 'Restore Household JSON Backup',
+          ),
+          content: SizedBox(
+            width: 440,
+            child: TextField(
+              controller: pasteCtrl,
+              maxLines: 6,
+              decoration: InputDecoration(
+                hintText: isFil
+                    ? 'I-paste dito ang laman ng lifecheckpoint_backup.json...'
+                    : 'Paste contents of lifecheckpoint_backup.json here...',
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(isFil ? 'Kanselahin' : 'Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, pasteCtrl.text.trim()),
+              child: Text(isFil ? 'I-restore' : 'Restore'),
+            ),
+          ],
+        ),
+      );
+      pasteCtrl.dispose();
+    }
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
+
+    try {
+      final decoded = json.decode(raw);
+      if (decoded is! Map) {
+        throw const FormatException('Backup file must be a JSON object.');
+      }
+      final map = Map<String, dynamic>.from(decoded);
+      final kit = context.read<KitProvider>();
+      final emergency = context.read<EmergencyProvider>();
+      final monitoring = context.read<MonitoringProvider>();
+
+      final hhMap = map['household'] is Map
+          ? Map<String, dynamic>.from(map['household'] as Map)
+          : <String, dynamic>{};
+      final rawItems = map['kitItems'] is List
+          ? (map['kitItems'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : <Map<String, dynamic>>[];
+      final profileMap = hhMap['profile'] is Map
+          ? Map<String, dynamic>.from(hhMap['profile'] as Map)
+          : null;
+      final alertDays = hhMap['expiryAlertDays'] is num
+          ? (hhMap['expiryAlertDays'] as num).round()
+          : null;
+
+      if (rawItems.isEmpty && map['emergencyPlan'] is! Map) {
+        throw const FormatException('No Go-Bag or Family Plan data found.');
+      }
+
+      if (rawItems.isNotEmpty || profileMap != null || alertDays != null) {
+        await kit.applyRemoteSync(
+          rawItems,
+          profileMap,
+          alertDays,
+          replaceLocal: rawItems.isNotEmpty,
+        );
+      }
+      if (map['emergencyPlan'] is Map) {
+        await emergency.applyRemotePlan(
+          Map<String, dynamic>.from(map['emergencyPlan'] as Map),
+          forceReplace: true,
+        );
+      }
+      if (map['customShelters'] is List) {
+        final shelters = (map['customShelters'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        if (shelters.isNotEmpty) {
+          await emergency.applyRemoteShelters(shelters);
+        }
+      }
+      if (map['safetyCheckins'] is List) {
+        final checkins = (map['safetyCheckins'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        if (checkins.isNotEmpty) {
+          await monitoring.applyRemoteCheckins(checkins);
+        }
+      }
+
+      if (auth.isAuthenticated && !auth.isAdmin) {
+        auth.enqueueMutation('upsert_kit', kit.exportSyncPayload());
+        auth.enqueueMutation('save_plan', emergency.emergencyPlan.toMap());
+      }
+
+      if (!mounted) return;
+      _showSnack(
+        isFil
+            ? 'Matagumpay na na-restore ang iyong Go-Bag at Family Plan backup!'
+            : 'Household Go-Bag & Family Plan backup restored successfully!',
+      );
+    } catch (_) {
+      if (!mounted) return;
+      _showSnack(
+        isFil
+            ? 'Hindi wastong LifeCheckpoint JSON backup file.'
+            : 'Invalid LifeCheckpoint JSON backup file.',
+        isError: true,
+      );
+    }
+  }
+
   Widget _buildPrivacyComplianceCard(
     AuthProvider auth,
     bool isFil,
@@ -1134,11 +1491,37 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
             const SizedBox(height: 6),
             Text(
               isFil
-                  ? 'Ligtas na naka-encrypt ang iyong impormasyon. Maaari mong basahin ang privacy notice o burahin ang naka-save na datos sa device anumang oras.'
-                  : 'Your household details are encrypted and private. You can read our Data Privacy Notice or clear local device storage anytime.',
+                  ? 'Ligtas na naka-encrypt ang iyong impormasyon. Maaari kang mag-export/restore ng JSON backup (Section 18 — Data Portability) o burahin ang iyong datos anumang oras.'
+                  : 'Your household details are encrypted and private. Export/restore a portable JSON backup (Section 18 — Data Portability) or erase your data anytime.',
               style: TextStyle(fontSize: 13.5, color: subtleText, height: 1.4),
             ),
             const SizedBox(height: 12),
+            if (!auth.isAdmin) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: Text(
+                        isFil ? 'I-export JSON' : 'Export Data (JSON)',
+                      ),
+                      onPressed: () => _exportMyDataJson(auth, isFil),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.upload_file_rounded, size: 18),
+                      label: Text(
+                        isFil ? 'I-restore Backup' : 'Restore JSON',
+                      ),
+                      onPressed: () => _restoreBackupJson(auth, isFil),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+            ],
             Row(
               children: [
                 Expanded(
@@ -1447,10 +1830,11 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                       TextField(
                         controller: newPassCtrl,
                         obscureText: obscureNew,
+                        onChanged: (_) => setDialogState(() {}),
                         decoration: InputDecoration(
                           labelText: isFil
-                              ? 'Bagong Password (min. 6 karakter) *'
-                              : 'New Password (min. 6 characters) *',
+                              ? 'Bagong Password (8+ chars, letra at numero) *'
+                              : 'New Password (8+ chars, letter & number) *',
                           suffixIcon: IconButton(
                             icon: Icon(
                               obscureNew
@@ -1461,6 +1845,11 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                                 setDialogState(() => obscureNew = !obscureNew),
                           ),
                         ),
+                      ),
+                      _buildPasswordStrengthMeter(
+                        newPassCtrl.text,
+                        isFil,
+                        AppTheme.mutedSlate,
                       ),
                       const SizedBox(height: 10),
                       TextField(
@@ -1511,11 +1900,11 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                             );
                             return;
                           }
-                          if (np.length < 6) {
+                          if (!_isStrongPassword(np)) {
                             setDialogState(
                               () => errorMsg = isFil
-                                  ? 'Dapat hindi bababa sa 6 na karakter ang bagong password.'
-                                  : 'New password must be at least 6 characters.',
+                                  ? 'Dapat may 8+ karakter na may letra at numero ang bagong password.'
+                                  : 'New password must be 8+ characters with a letter and a number.',
                             );
                             return;
                           }
@@ -1622,10 +2011,11 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                     TextField(
                       controller: newCtrl,
                       obscureText: obscure,
+                      onChanged: (_) => setDialogState(() {}),
                       decoration: InputDecoration(
                         labelText: isFil
-                            ? 'Bagong Password (min. 6 karakter) *'
-                            : 'New Password (min. 6 characters) *',
+                            ? 'Bagong Password (8+ chars, letra at numero) *'
+                            : 'New Password (8+ chars, letter & number) *',
                         suffixIcon: IconButton(
                           icon: Icon(
                             obscure
@@ -1636,6 +2026,11 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                               setDialogState(() => obscure = !obscure),
                         ),
                       ),
+                    ),
+                    _buildPasswordStrengthMeter(
+                      newCtrl.text,
+                      isFil,
+                      AppTheme.mutedSlate,
                     ),
                     const SizedBox(height: 10),
                     TextField(
@@ -1682,11 +2077,11 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                           );
                           return;
                         }
-                        if (np.length < 6) {
+                        if (!_isStrongPassword(np)) {
                           setDialogState(
                             () => errorMsg = isFil
-                                ? 'Dapat hindi bababa sa 6 na karakter ang bagong password.'
-                                : 'New password must be at least 6 characters.',
+                                ? 'Dapat may 8+ karakter na may letra at numero ang bagong password.'
+                                : 'New password must be 8+ characters with a letter and a number.',
                           );
                           return;
                         }

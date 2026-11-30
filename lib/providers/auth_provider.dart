@@ -474,6 +474,7 @@ class AuthProvider extends ChangeNotifier {
 
   Future<({bool ok, bool queuedOffline, String? error})> submitEvaluation({
     required String respondentLabel,
+    String respondentRole = 'resident',
     required int functionalityScore,
     required int usabilityScore,
     required int reliabilityScore,
@@ -486,6 +487,7 @@ class AuthProvider extends ChangeNotifier {
       'respondentLabel': respondentLabel.trim().isEmpty
           ? (_fullName ?? 'Anonymous Household')
           : respondentLabel.trim(),
+      'respondentRole': respondentRole,
       'platform': ApiConfig.platformLabel,
       'functionalityScore': functionalityScore,
       'usabilityScore': usabilityScore,
@@ -552,6 +554,39 @@ class AuthProvider extends ChangeNotifier {
       return (ok: true, csv: res.rawText, error: null);
     }
     return (ok: false, csv: null, error: res.error);
+  }
+
+  Future<({bool ok, String? csv, String? error})> exportAdminAuditLogsCsv({
+    String? adminCode,
+  }) async {
+    final res = await _api.request(
+      'GET',
+      '/admin/audit-logs/export',
+      token: _token,
+      headers: adminCode != null && adminCode.trim().isNotEmpty
+          ? {'x-admin-code': adminCode.trim()}
+          : null,
+    );
+    if (res.ok && res.rawText != null) {
+      return (ok: true, csv: res.rawText, error: null);
+    }
+    return (ok: false, csv: null, error: res.error);
+  }
+
+  Future<({bool ok, String? jsonText, String? error})>
+      exportHouseholdDataJson() async {
+    if (!isAuthenticated || !hasCloudEndpoint) {
+      return (ok: false, jsonText: null, error: 'Offline or not signed in.');
+    }
+    final res = await _api.request(
+      'GET',
+      '/households/export',
+      token: _token,
+    );
+    if (res.ok && res.rawText != null) {
+      return (ok: true, jsonText: res.rawText, error: null);
+    }
+    return (ok: false, jsonText: null, error: res.error);
   }
 
   Future<({bool ok, Map<String, dynamic>? data, String? error})>

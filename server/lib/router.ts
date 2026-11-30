@@ -23,6 +23,7 @@ import type {
   IsoEvaluationRecord,
   KitItemRecord,
   PushSubscriptionRecord,
+  RespondentRole,
   UserRole,
 } from './types.js';
 import {
@@ -236,6 +237,55 @@ function csvCell(value: unknown): string {
   return str;
 }
 
+function isStrongPassword(password: string): boolean {
+  return (
+    password.length >= 8 &&
+    password.length <= 128 &&
+    /[A-Za-z]/.test(password) &&
+    /\d/.test(password)
+  );
+}
+
+function likertVerbalInterpretation(score: number): string {
+  if (score <= 0) return 'No Data';
+  if (score >= 4.5) return 'Highly Acceptable';
+  if (score >= 3.5) return 'Acceptable';
+  if (score >= 2.5) return 'Moderately Acceptable';
+  if (score >= 1.5) return 'Fairly Acceptable';
+  return 'Needs Improvement';
+}
+
+function sampleStandardDeviation(values: number[], mean: number): number {
+  if (values.length <= 1) return 0;
+  let sumSq = 0;
+  for (const v of values) {
+    const diff = v - mean;
+    sumSq += diff * diff;
+  }
+  return Number(Math.sqrt(sumSq / (values.length - 1)).toFixed(2));
+}
+
+function logAdminAction(
+  store: DataStore,
+  claims: JwtClaims | null,
+  action: string,
+  targetType: string,
+  targetId: string,
+  summary: string,
+): Promise<void> {
+  return store
+    .recordAdminAudit({
+      actorName: claims?.fullName || 'DRRM Admin (Access Code)',
+      actorEmail: claims?.email || '',
+      action,
+      targetType,
+      targetId,
+      summary,
+    })
+    .then(() => undefined)
+    .catch(() => undefined);
+}
+
 function buildEvaluationSummary(rows: IsoEvaluationRecord[]) {
   const total = rows.length;
   if (total === 0) {
@@ -249,7 +299,28 @@ function buildEvaluationSummary(rows: IsoEvaluationRecord[]) {
         overallMean: 0,
         averageReadinessPct: 0,
       },
+      standardDeviations: {
+        functionality: 0,
+        usability: 0,
+        offlineReliability: 0,
+        effectiveness: 0,
+        overall: 0,
+      },
+      interpretations: {
+        functionality: 'No Data',
+        usability: 'No Data',
+        offlineReliability: 'No Data',
+        effectiveness: 'No Data',
+        overall: 'No Data',
+      },
+      scoreDistributions: {
+        functionality: [0, 0, 0, 0, 0],
+        usability: [0, 0, 0, 0, 0],
+        offlineReliability: [0, 0, 0, 0, 0],
+        effectiveness: [0, 0, 0, 0, 0],
+      },
       byPlatform: {},
+      byRole: {},
       recent: [],
     };
   }
@@ -259,7 +330,17 @@ function buildEvaluationSummary(rows: IsoEvaluationRecord[]) {
   let relSum = 0;
   let effSum = 0;
   let readySum = 0;
+  const fnVals: number[] = [];
+  const usVals: number[] = [];
+  const relVals: number[] = [];
+  const effVals: number[] = [];
+  const compVals: number[] = [];
+  const fnDist = [0, 0, 0, 0, 0];
+  const usDist = [0, 0, 0, 0, 0];
+  const relDist = [0, 0, 0, 0, 0];
+  const effDist = [0, 0, 0, 0, 0];
   const byPlatform: Record<string, number> = {};
+  const byRole: Record<string, number> = {};
 
   for (const r of rows) {
     fnSum += r.functionalityScore;
@@ -267,7 +348,35 @@ function buildEvaluationSummary(rows: IsoEvaluationRecord[]) {
     relSum += r.reliabilityScore;
     effSum += r.effectivenessScore;
     readySum += r.readinessPercentage;
+
+    fnVals.push(r.functionalityScore);
+    usVals.push(r.usabilityScore);
+    relVals.push(r.reliabilityScore);
+    effVals.push(r.effectivenessScore);
+    compVals.push(
+      (r.functionalityScore +
+        r.usabilityScore +
+        r.reliabilityScore +
+        r.effectivenessScore) /
+        4,
+    );
+
+    if (r.functionalityScore >= 1 && r.functionalityScore <= 5) {
+      fnDist[r.functionalityScore - 1] += 1;
+    }
+    if (r.usabilityScore >= 1 && r.usabilityScore <= 5) {
+      usDist[r.usabilityScore - 1] += 1;
+    }
+    if (r.reliabilityScore >= 1 && r.reliabilityScore <= 5) {
+      relDist[r.reliabilityScore - 1] += 1;
+    }
+    if (r.effectivenessScore >= 1 && r.effectivenessScore <= 5) {
+      effDist[r.effectivenessScore - 1] += 1;
+    }
+
     byPlatform[r.platform] = (byPlatform[r.platform] ?? 0) + 1;
+    const roleKey = r.respondentRole || 'resident';
+    byRole[roleKey] = (byRole[roleKey] ?? 0) + 1;
   }
 
   const fnMean = fnSum / total;
@@ -286,7 +395,28 @@ function buildEvaluationSummary(rows: IsoEvaluationRecord[]) {
       overallMean: Number(overallMean.toFixed(2)),
       averageReadinessPct: Number((readySum / total).toFixed(1)),
     },
+    standardDeviations: {
+      functionality: sampleStandardDeviation(fnVals, fnMean),
+      usability: sampleStandardDeviation(usVals, usMean),
+      offlineReliability: sampleStandardDeviation(relVals, relMean),
+      effectiveness: sampleStandardDeviation(effVals, effMean),
+      overall: sampleStandardDeviation(compVals, overallMean),
+    },
+    interpretations: {
+      functionality: likertVerbalInterpretation(fnMean),
+      usability: likertVerbalInterpretation(usMean),
+      offlineReliability: likertVerbalInterpretation(relMean),
+      effectiveness: likertVerbalInterpretation(effMean),
+      overall: likertVerbalInterpretation(overallMean),
+    },
+    scoreDistributions: {
+      functionality: fnDist,
+      usability: usDist,
+      offlineReliability: relDist,
+      effectiveness: effDist,
+    },
     byPlatform,
+    byRole,
     recent: rows.slice(0, 50),
   };
 }
@@ -337,9 +467,12 @@ export async function handleApiRequest(
       const adminCode =
         typeof body.adminCode === 'string' ? body.adminCode.trim() : '';
 
-      if (!isValidEmail(email) || password.length < 6 || password.length > 128 || !fullName) {
+      if (!isValidEmail(email) || !isStrongPassword(password) || !fullName) {
         return json(
-          { error: 'Provide a valid email, full name, and password (min 6 chars).' },
+          {
+            error:
+              'Provide a valid email, full name, and password (min 8 chars with at least 1 letter and 1 number).',
+          },
           400,
         );
       }
@@ -528,11 +661,11 @@ export async function handleApiRequest(
       const newPassword =
         typeof body.newPassword === 'string' ? body.newPassword : '';
 
-      if (!currentPassword || newPassword.length < 6 || newPassword.length > 128) {
+      if (!currentPassword || !isStrongPassword(newPassword)) {
         return json(
           {
             error:
-              'Enter your current password and a new password (min 6 characters).',
+              'Enter your current password and a new password (min 8 chars with at least 1 letter and 1 number).',
           },
           400,
         );
@@ -646,13 +779,12 @@ export async function handleApiRequest(
       if (
         !isValidEmail(email) ||
         !/^\d{6}$/.test(code) ||
-        newPassword.length < 6 ||
-        newPassword.length > 128
+        !isStrongPassword(newPassword)
       ) {
         return json(
           {
             error:
-              'Provide your email, 6-digit email reset code, and a new password (min 6 chars).',
+              'Provide your email, 6-digit email reset code, and a new password (min 8 chars with at least 1 letter and 1 number).',
           },
           400,
         );
@@ -774,6 +906,55 @@ export async function handleApiRequest(
           ...m,
           isCurrentUser: m.id === claims.sub,
         })),
+      });
+    }
+
+    if (method === 'GET' && path === '/households/export') {
+      const claims = await getActiveSession(req, store);
+      if (!claims) return json({ error: 'Unauthorized' }, 401);
+
+      const [bundle, members] = await Promise.all([
+        store.getSyncBundle(claims.householdId),
+        store.getHouseholdMembers(claims.householdId),
+      ]);
+      if (!bundle) return json({ error: 'Household not found.' }, 404);
+
+      const exportPayload = {
+        schemaVersion: 1,
+        application: 'LifeCheckpoint (City of Manila)',
+        complianceNotice:
+          'Exported under Republic Act No. 10173 (Philippine Data Privacy Act of 2012, Section 18 — Right to Data Portability).',
+        exportedAt: new Date().toISOString(),
+        account: {
+          id: claims.sub,
+          fullName: claims.fullName,
+          email: claims.email,
+          role: claims.role,
+        },
+        household: {
+          id: bundle.household.id,
+          name: bundle.household.name,
+          inviteCode: bundle.household.inviteCode,
+          expiryAlertDays: bundle.household.expiryAlertDays,
+          profile: bundle.household.profile,
+          members,
+        },
+        emergencyPlan: bundle.household.plan,
+        kitItems: bundle.kitItems,
+        safetyCheckins: bundle.checkins,
+        customShelters: bundle.shelters.filter(
+          (s) => !s.isOfficial && s.createdByHouseholdId === claims.householdId,
+        ),
+      };
+
+      return new Response(JSON.stringify(exportPayload, null, 2), {
+        status: 200,
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'content-disposition':
+            'attachment; filename="lifecheckpoint_household_data_export.json"',
+          'cache-control': 'no-store',
+        },
       });
     }
 
@@ -1176,6 +1357,27 @@ export async function handleApiRequest(
       });
 
       if (!updated) return json({ error: 'Shelter not found.' }, 404);
+      const changes: string[] = [];
+      if (typeof body.isOpen === 'boolean') {
+        changes.push(`status=${updated.isOpen ? 'OPEN' : 'STANDBY'}`);
+      }
+      if (typeof body.currentOccupancy === 'number') {
+        changes.push(`occupancy=${updated.currentOccupancy}/${updated.capacityPeople}`);
+      }
+      if (typeof body.capacityPeople === 'number') {
+        changes.push(`capacity=${updated.capacityPeople}`);
+      }
+      if (typeof body.name === 'string' && body.name.trim()) {
+        changes.push(`name="${updated.name}"`);
+      }
+      await logAdminAction(
+        store,
+        claims,
+        'UPDATE_SHELTER',
+        'shelter',
+        updated.id,
+        `Updated shelter "${updated.name}"${changes.length > 0 ? ` (${changes.join(', ')})` : ''}`,
+      );
       return json({ shelter: updated });
     }
 
@@ -1196,6 +1398,14 @@ export async function handleApiRequest(
         acknowledged,
       );
       if (!updated) return json({ error: 'Check-in not found.' }, 404);
+      await logAdminAction(
+        store,
+        claims,
+        acknowledged ? 'ACKNOWLEDGE_CHECKIN' : 'REOPEN_CHECKIN',
+        'checkin',
+        updated.id,
+        `${acknowledged ? 'Marked assisted' : 'Reopened'} ${updated.status} check-in from ${updated.authorName}`,
+      );
       return json({ checkin: updated });
     }
 
@@ -1355,6 +1565,15 @@ export async function handleApiRequest(
         // Non-fatal: advisory is already persisted in PostgreSQL
       }
 
+      await logAdminAction(
+        store,
+        claims,
+        'PUBLISH_ADVISORY',
+        'advisory',
+        advisory.id,
+        `Published [${advisory.severity.toUpperCase()}] advisory "${advisory.title}" for ${advisory.area} (push sent: ${pushSent})`,
+      );
+
       return json({ advisory, pushSent }, 201);
     }
 
@@ -1381,6 +1600,14 @@ export async function handleApiRequest(
         area: typeof body.area === 'string' && body.area.trim() ? body.area.trim().slice(0, 80) : undefined,
       });
       if (!updated) return json({ error: 'Advisory not found.' }, 404);
+      await logAdminAction(
+        store,
+        claims,
+        'UPDATE_ADVISORY',
+        'advisory',
+        updated.id,
+        `Updated advisory "${updated.title}" (active=${updated.isActive ? 'YES' : 'NO'}, severity=${updated.severity})`,
+      );
       return json({ advisory: updated });
     }
 
@@ -1395,7 +1622,56 @@ export async function handleApiRequest(
       }
       const deleted = await store.deleteAdvisory(id);
       if (!deleted) return json({ error: 'Advisory not found.' }, 404);
+      await logAdminAction(
+        store,
+        claims,
+        'DELETE_ADVISORY',
+        'advisory',
+        id,
+        `Deleted DRRM advisory ${id}`,
+      );
       return json({ deleted: true, id });
+    }
+
+    if (method === 'GET' && path === '/admin/audit-logs/export') {
+      const claims = await getActiveSession(req, store);
+      if (!isAdminAuthorized(req, claims)) {
+        return json({ error: 'Admin authorization required.' }, 403);
+      }
+      const logs = await store.getAdminAuditLogs(500);
+      const header = [
+        'id',
+        'timestamp_utc',
+        'actor_name',
+        'actor_email',
+        'action',
+        'target_type',
+        'target_id',
+        'summary',
+      ].join(',');
+      const lines = logs.map((l) =>
+        [
+          l.id,
+          l.createdAt,
+          l.actorName,
+          l.actorEmail,
+          l.action,
+          l.targetType,
+          l.targetId,
+          l.summary,
+        ]
+          .map(csvCell)
+          .join(','),
+      );
+      return new Response([header, ...lines].join('\n'), {
+        status: 200,
+        headers: {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition':
+            'attachment; filename="lifecheckpoint_admin_audit_logs.csv"',
+          'cache-control': 'no-store',
+        },
+      });
     }
 
     if (method === 'GET' && path === '/admin/overview') {
@@ -1465,6 +1741,14 @@ export async function handleApiRequest(
       if (!saved) {
         return json({ error: 'Unable to save shelter.' }, 500);
       }
+      await logAdminAction(
+        store,
+        claims,
+        'CREATE_SHELTER',
+        'shelter',
+        saved.id,
+        `Added official shelter "${saved.name}" (capacity ${saved.capacityPeople})`,
+      );
       return json({ shelter: saved }, 201);
     }
 
@@ -1477,6 +1761,14 @@ export async function handleApiRequest(
       if (!id) return json({ error: 'Shelter id is required.' }, 400);
       const deleted = await store.deleteShelter(id);
       if (!deleted) return json({ error: 'Shelter not found.' }, 404);
+      await logAdminAction(
+        store,
+        claims,
+        'DELETE_SHELTER',
+        'shelter',
+        id,
+        `Removed evacuation shelter ${id}`,
+      );
       return json({ deleted: true, id });
     }
 
@@ -1554,6 +1846,14 @@ export async function handleApiRequest(
         updatedBy: claims?.fullName || 'Manila DRRMO Admin',
       });
       if (!updated) return json({ error: 'Flood corridor not found.' }, 404);
+      await logAdminAction(
+        store,
+        claims,
+        'UPDATE_FLOOD_CORRIDOR',
+        'flood_corridor',
+        updated.id,
+        `Updated "${updated.corridor}" flood status to ${updated.status.toUpperCase()}${updated.notes ? ` — ${updated.notes}` : ''}`,
+      );
       return json({ corridor: updated });
     }
 
@@ -1587,12 +1887,22 @@ export async function handleApiRequest(
         );
       }
 
+      const rawRole =
+        typeof body.respondentRole === 'string'
+          ? body.respondentRole.trim().toLowerCase()
+          : 'resident';
+      const respondentRole: RespondentRole =
+        rawRole === 'drrm' || rawRole === 'it_expert' || rawRole === 'other'
+          ? rawRole
+          : 'resident';
+
       const saved = await store.createEvaluation({
         householdId: claims?.householdId ?? null,
         respondentLabel:
           typeof body.respondentLabel === 'string' && body.respondentLabel.trim()
             ? body.respondentLabel.trim().slice(0, 80)
             : claims?.fullName || 'Anonymous Household',
+        respondentRole,
         platform:
           typeof body.platform === 'string' && body.platform.trim()
             ? body.platform.trim().toLowerCase().slice(0, 24)
@@ -1642,35 +1952,39 @@ export async function handleApiRequest(
         'id',
         'created_at',
         'respondent_label',
+        'respondent_role',
         'platform',
         'functionality_score',
         'usability_score',
         'offline_reliability_score',
         'effectiveness_score',
         'weighted_mean',
+        'verbal_interpretation',
         'readiness_percentage',
         'raw_completion_percentage',
         'comments',
       ].join(',');
 
       const lines = rows.map((r) => {
-        const mean = (
+        const meanNum =
           (r.functionalityScore +
             r.usabilityScore +
             r.reliabilityScore +
             r.effectivenessScore) /
-          4
-        ).toFixed(2);
+          4;
+        const mean = meanNum.toFixed(2);
         return [
           r.id,
           r.createdAt,
           r.respondentLabel,
+          r.respondentRole || 'resident',
           r.platform,
           r.functionalityScore,
           r.usabilityScore,
           r.reliabilityScore,
           r.effectivenessScore,
           mean,
+          likertVerbalInterpretation(meanNum),
           r.readinessPercentage,
           r.rawCompletionPercentage,
           r.comments,

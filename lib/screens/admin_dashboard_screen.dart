@@ -84,7 +84,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
+    _tabController = TabController(length: 6, vsync: this);
     final auth = context.read<AuthProvider>();
     if (auth.isAdmin) {
       _unlocked = true;
@@ -1898,6 +1898,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 ],
               ),
             ),
+            const Tab(
+              height: 46,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.history_edu_outlined, size: 18),
+                  SizedBox(width: 6),
+                  Text('Audit'),
+                ],
+              ),
+            ),
           ],
         ),
       ),
@@ -1911,6 +1922,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 _buildCheckinsTab(isDark, headingColor, subtleText),
                 _buildAdvisoriesTab(isDark, headingColor, subtleText),
                 _buildSurveyTab(isDark, headingColor, subtleText),
+                _buildAuditLogTab(isDark, headingColor, subtleText),
               ],
             ),
     );
@@ -2020,6 +2032,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       ),
     ];
 
+    final health = Map<String, dynamic>.from(
+      _overview?['systemHealth'] as Map? ?? {},
+    );
+    final dbOk = health['databaseConnected'] != false;
+    final dbMs = ((health['dbLatencyMs'] ?? 0) as num).round();
+    final pushSubs = ((health['pushSubscribersCount'] ?? 0) as num).round();
+    final auditCount = ((health['auditLogCount'] ?? 0) as num).round();
+
     return RefreshIndicator(
       onRefresh: () => _loadOverview(),
       child: ResponsiveContainer(
@@ -2027,6 +2047,61 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
           children: [
+            // Live System Health & Security Diagnostics Strip
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: isDark ? AppTheme.darkCard : Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                ),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _infoPill(
+                    dbOk
+                        ? 'PostgreSQL 17 OK${dbMs > 0 ? ' (${dbMs}ms)' : ''}'
+                        : 'DB Reconnecting',
+                    dbOk ? AppTheme.safeGreen : AppTheme.dangerRed,
+                    isDark,
+                    icon: Icons.storage_rounded,
+                  ),
+                  _infoPill(
+                    'Web Push: $pushSubs device(s)',
+                    AppTheme.primaryAccent,
+                    isDark,
+                    icon: Icons.notifications_active_outlined,
+                  ),
+                  _infoPill(
+                    'RLS + Rate Limit Active',
+                    Colors.teal.shade700,
+                    isDark,
+                    icon: Icons.verified_user_outlined,
+                  ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(99),
+                    onTap: () => _tabController.animateTo(5),
+                    child: _infoPill(
+                      'Audit Log: $auditCount event(s)',
+                      Colors.indigo.shade600,
+                      isDark,
+                      icon: Icons.history_edu_outlined,
+                    ),
+                  ),
+                  _infoPill(
+                    'PWA Cache v44',
+                    isDark ? Colors.lightBlue.shade200 : AppTheme.primaryNavy,
+                    isDark,
+                    icon: Icons.offline_pin_outlined,
+                  ),
+                ],
+              ),
+            ),
             if (needHelp > 0) ...[
               Container(
                 margin: const EdgeInsets.only(bottom: 14),
@@ -3638,14 +3713,230 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     );
   }
 
+  Future<void> _copyAuditCsv() async {
+    final auth = context.read<AuthProvider>();
+    final res = await auth.exportAdminAuditLogsCsv(
+      adminCode: _activeAdminCode.isNotEmpty ? _activeAdminCode : null,
+    );
+    if (!mounted) return;
+    if (res.ok && res.csv != null) {
+      await Clipboard.setData(ClipboardData(text: res.csv!));
+      _showSnack('Audit Trail CSV copied to clipboard!');
+    } else {
+      _showSnack(res.error ?? 'Could not export Audit CSV.', isError: true);
+    }
+  }
+
+  Future<void> _downloadAuditCsv() async {
+    final auth = context.read<AuthProvider>();
+    final res = await auth.exportAdminAuditLogsCsv(
+      adminCode: _activeAdminCode.isNotEmpty ? _activeAdminCode : null,
+    );
+    if (!mounted) return;
+    if (res.ok && res.csv != null) {
+      final ok = downloadTextFile(
+        filename: 'lifecheckpoint_admin_audit_logs.csv',
+        content: res.csv!,
+      );
+      if (ok) {
+        _showSnack('Audit Trail CSV downloaded!');
+      } else {
+        await Clipboard.setData(ClipboardData(text: res.csv!));
+        _showSnack('Audit Trail CSV copied to clipboard.');
+      }
+    } else {
+      _showSnack(res.error ?? 'Could not export Audit CSV.', isError: true);
+    }
+  }
+
+  String _roleDisplayLabel(String raw) {
+    switch (raw.toLowerCase()) {
+      case 'drrm':
+        return 'DRRM / Responder';
+      case 'it_expert':
+        return 'IT / Expert Panel';
+      case 'other':
+        return 'Other';
+      default:
+        return 'Manila Resident';
+    }
+  }
+
+  Color _auditActionColor(String action) {
+    final up = action.toUpperCase();
+    if (up.contains('DELETE')) return AppTheme.dangerRed;
+    if (up.contains('PUBLISH') || up.contains('CREATE')) {
+      return AppTheme.safeGreen;
+    }
+    if (up.contains('FLOOD') || up.contains('REOPEN')) {
+      return AppTheme.warningAmber;
+    }
+    return AppTheme.primaryAccent;
+  }
+
+  Widget _buildAuditLogTab(bool isDark, Color headingColor, Color subtleText) {
+    final logs = (_overview?['auditLogs'] as List<dynamic>? ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+
+    return RefreshIndicator(
+      onRefresh: () => _loadOverview(),
+      child: ResponsiveContainer(
+        maxWidth: 1000,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+          children: [
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Immutable DRRM Admin Audit Trail',
+                          style: TextStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                            color: headingColor,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Tracks every shelter, occupancy, flood corridor, advisory, and SOS acknowledgement change (${logs.length} shown).',
+                          style: TextStyle(fontSize: 12.5, color: subtleText),
+                        ),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.copy_rounded, size: 17),
+                          label: const Text('Copy CSV'),
+                          onPressed: _copyAuditCsv,
+                        ),
+                        FilledButton.icon(
+                          icon: const Icon(Icons.download_rounded, size: 18),
+                          label: const Text('Export Audit .csv'),
+                          onPressed: _downloadAuditCsv,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (logs.isEmpty)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Text(
+                    'No admin actions recorded yet. Shelter status, occupancy, flood corridor, advisory, and SOS check-in changes will appear here automatically.',
+                    style: TextStyle(fontSize: 14, color: subtleText),
+                  ),
+                ),
+              )
+            else
+              ...logs.map((entry) {
+                final action = (entry['action'] ?? 'ACTION').toString();
+                final color = _auditActionColor(action);
+                final actor = (entry['actorName'] ?? 'DRRM Admin').toString();
+                final email = (entry['actorEmail'] ?? '').toString();
+                final summary = (entry['summary'] ?? '').toString();
+                final ts = DateTime.tryParse(
+                  (entry['createdAt'] ?? '').toString(),
+                )?.toLocal();
+                final tsText = ts != null
+                    ? DateFormat('MMM d, y • h:mm:ss a').format(ts)
+                    : '';
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: Padding(
+                    padding: const EdgeInsets.all(13),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: color.withAlpha(isDark ? 45 : 20),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                action.replaceAll('_', ' '),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: color,
+                                ),
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              tsText,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: subtleText,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 7),
+                        Text(
+                          summary,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: headingColor,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          email.isNotEmpty ? 'By $actor ($email)' : 'By $actor',
+                          style: TextStyle(fontSize: 12, color: subtleText),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildSurveyTab(bool isDark, Color headingColor, Color subtleText) {
     final evalSummary =
         Map<String, dynamic>.from(_overview?['evaluationSummary'] as Map? ?? {});
     final means = Map<String, dynamic>.from(evalSummary['means'] as Map? ?? {});
+    final sds = Map<String, dynamic>.from(
+      evalSummary['standardDeviations'] as Map? ?? {},
+    );
+    final dists = Map<String, dynamic>.from(
+      evalSummary['scoreDistributions'] as Map? ?? {},
+    );
+    final byRole = Map<String, dynamic>.from(
+      evalSummary['byRole'] as Map? ?? {},
+    );
     final recent = (evalSummary['recent'] as List<dynamic>? ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
     final overallVal = ((means['overallMean'] ?? 0) as num).toDouble();
+    final overallSd = ((sds['overall'] ?? 0) as num).toDouble();
     final overallInterp = _likertInterpretation(overallVal);
 
     return RefreshIndicator(
@@ -3679,7 +3970,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                               ),
                             ),
                             Text(
-                              'Total Respondents: ${evalSummary['totalRespondents'] ?? 0} • Avg Kit Readiness: ${means['averageReadinessPct'] ?? 0}%',
+                              'Total Respondents (n=${evalSummary['totalRespondents'] ?? 0}) • Avg Kit Readiness: ${means['averageReadinessPct'] ?? 0}%',
                               style: TextStyle(fontSize: 13, color: subtleText),
                             ),
                           ],
@@ -3703,30 +3994,58 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         ),
                       ],
                     ),
+                    if (byRole.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: byRole.entries
+                            .map(
+                              (e) => _infoPill(
+                                '${_roleDisplayLabel(e.key)}: ${e.value}',
+                                AppTheme.primaryAccent,
+                                isDark,
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ],
                     const Divider(height: 22),
                     _scoreBar(
                       '1. Functionality',
                       means['functionality'],
                       isDark,
                       headingColor,
+                      sd: sds['functionality'],
+                      distribution: dists['functionality'],
+                      subtleText: subtleText,
                     ),
                     _scoreBar(
                       '2. Usability',
                       means['usability'],
                       isDark,
                       headingColor,
+                      sd: sds['usability'],
+                      distribution: dists['usability'],
+                      subtleText: subtleText,
                     ),
                     _scoreBar(
                       '3. Offline Reliability',
                       means['offlineReliability'],
                       isDark,
                       headingColor,
+                      sd: sds['offlineReliability'],
+                      distribution: dists['offlineReliability'],
+                      subtleText: subtleText,
                     ),
                     _scoreBar(
                       '4. Preparedness Effectiveness',
                       means['effectiveness'],
                       isDark,
                       headingColor,
+                      sd: sds['effectiveness'],
+                      distribution: dists['effectiveness'],
+                      subtleText: subtleText,
                     ),
                     const SizedBox(height: 6),
                     Container(
@@ -3742,7 +4061,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Overall Weighted Mean',
+                                  'Overall Weighted Mean ± SD',
                                   style: TextStyle(
                                     fontSize: 14.5,
                                     fontWeight: FontWeight.w800,
@@ -3761,15 +4080,28 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                               ],
                             ),
                           ),
-                          Text(
-                            '${overallVal.toStringAsFixed(2)} / 5.00',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w900,
-                              color: isDark
-                                  ? Colors.lightBlue.shade200
-                                  : AppTheme.primaryNavy,
-                            ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                '${overallVal.toStringAsFixed(2)} / 5.00',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                  color: isDark
+                                      ? Colors.lightBlue.shade200
+                                      : AppTheme.primaryNavy,
+                                ),
+                              ),
+                              Text(
+                                'SD = ${overallSd.toStringAsFixed(2)}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: subtleText,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -3815,11 +4147,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                             ((r['effectivenessScore'] ?? 0) as num)) /
                         4.0)
                     .toStringAsFixed(2);
+                final roleLabel = _roleDisplayLabel(
+                  (r['respondentRole'] ?? 'resident').toString(),
+                );
                 return Card(
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
                     title: Text(
-                      '${r['respondentLabel'] ?? 'Anonymous'} (${r['platform'] ?? 'web'})',
+                      '${r['respondentLabel'] ?? 'Anonymous'} • $roleLabel (${r['platform'] ?? 'web'})',
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
                         color: headingColor,
@@ -3872,11 +4207,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     );
   }
 
-  Widget _scoreBar(String label, dynamic val, bool isDark, Color headingColor) {
+  Widget _scoreBar(
+    String label,
+    dynamic val,
+    bool isDark,
+    Color headingColor, {
+    dynamic sd,
+    dynamic distribution,
+    Color? subtleText,
+  }) {
     final score = ((val ?? 0) as num).toDouble();
+    final sdVal = ((sd ?? 0) as num).toDouble();
     final interp = _likertInterpretation(score);
+    final distList = distribution is List
+        ? distribution.map((e) => (e as num).toInt()).toList()
+        : null;
+    final hasDist =
+        distList != null && distList.length == 5 && distList.any((n) => n > 0);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 11),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3909,9 +4258,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               ),
               const SizedBox(width: 8),
               Text(
-                '${score.toStringAsFixed(2)} / 5.00',
+                '${score.toStringAsFixed(2)} ± ${sdVal.toStringAsFixed(2)}',
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 13,
                   fontWeight: FontWeight.w800,
                   color: headingColor,
                 ),
@@ -3929,6 +4278,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               color: score > 0 ? interp.color : AppTheme.primaryAccent,
             ),
           ),
+          if (hasDist) ...[
+            const SizedBox(height: 3),
+            Text(
+              '5★:${distList[4]}  4★:${distList[3]}  3★:${distList[2]}  2★:${distList[1]}  1★:${distList[0]}',
+              style: TextStyle(
+                fontSize: 11,
+                color: subtleText ?? AppTheme.mutedSlate,
+              ),
+            ),
+          ],
         ],
       ),
     );

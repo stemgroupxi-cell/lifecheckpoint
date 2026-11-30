@@ -43,6 +43,14 @@ class LifeCheckpointApp extends StatelessWidget {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: settings.isDarkMode ? ThemeMode.dark : ThemeMode.light,
+          builder: (context, child) {
+            final mq = MediaQuery.of(context);
+            final scale = settings.isLargeText ? 1.18 : 1.0;
+            return MediaQuery(
+              data: mq.copyWith(textScaler: TextScaler.linear(scale)),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
           home: const MainNavigationScreen(),
         ),
       ),
@@ -724,31 +732,31 @@ class _DesktopSidebar extends StatelessWidget {
           ),
           const SizedBox(height: 10),
 
-          // Language & Theme Controls
+          // Language, Theme & Accessibility Controls
           Row(
             children: [
               Expanded(
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 38),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
                   ),
                   onPressed: () => settings.toggleLanguage(),
                   child: Text(
                     settings.isFilipino ? 'FIL' : 'EN',
                     style: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
                 child: OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 38),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
                   ),
                   onPressed: () => settings.toggleDarkMode(),
                   child: Icon(
@@ -757,6 +765,45 @@ class _DesktopSidebar extends StatelessWidget {
                         : Icons.dark_mode_outlined,
                     size: 18,
                   ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Tooltip(
+                  message: settings.isFilipino
+                      ? 'Malaking Teksto (Accessibility)'
+                      : 'Large Text Mode (Accessibility)',
+                  child: settings.isLargeText
+                      ? FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppTheme.primaryAccent,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(0, 38),
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                          ),
+                          onPressed: () => settings.toggleLargeText(),
+                          child: const Text(
+                            'A+',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        )
+                      : OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 38),
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                          ),
+                          onPressed: () => settings.toggleLargeText(),
+                          child: const Text(
+                            'A+',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                 ),
               ),
             ],

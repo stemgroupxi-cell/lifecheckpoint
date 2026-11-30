@@ -1,4 +1,4 @@
-package com.eac.lifecheckpoint.life_checkpoint
+package com.lifecheckpoint.app
 
 import android.Manifest
 import android.app.Notification
@@ -118,6 +118,7 @@ class MainActivity : FlutterActivity() {
             }
 
             lm.requestLocationUpdates(activeProvider, 0L, 0f, listener, Looper.getMainLooper())
+
             handler.postDelayed({
                 if (!finished) {
                     finished = true

@@ -56,6 +56,9 @@ external void _jsStopCameraTorch();
 @JS('__lcPrintHtmlDocument')
 external bool _jsPrintHtmlDocument(String html);
 
+@JS('__lcPickTextFile')
+external JSPromise<JSString> _jsPickTextFile(String accept);
+
 bool isDeviceOnline() {
   try {
     return web.window.navigator.onLine;
@@ -236,5 +239,14 @@ bool printHtmlDocument(String html) {
     return _jsPrintHtmlDocument(html);
   } catch (_) {
     return false;
+  }
+}
+
+Future<String?> pickTextFile({String accept = '.json'}) async {
+  try {
+    final text = (await _jsPickTextFile(accept).toDart).toDart;
+    return text.isEmpty ? null : text;
+  } catch (_) {
+    return null;
   }
 }

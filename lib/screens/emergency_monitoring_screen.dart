@@ -7,6 +7,7 @@ import '../providers/monitoring_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/app_theme.dart';
 import '../widgets/advisory_banner.dart';
+import '../widgets/data_source_disclaimer.dart';
 import '../widgets/responsive_container.dart';
 import 'disaster_guide_screen.dart';
 
@@ -850,6 +851,12 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+              ),
+              const SizedBox(height: 14),
+              DataSourceDisclaimer(
+                isDark: isDark,
+                isFil: isFil,
+                includeRouting: false,
               ),
             ],
           ),

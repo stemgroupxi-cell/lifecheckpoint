@@ -13,6 +13,7 @@ import '../utils/app_theme.dart';
 import '../utils/location_service.dart';
 import '../utils/manila_route_service.dart';
 import '../utils/pwa_bridge.dart';
+import '../widgets/data_source_disclaimer.dart';
 import '../widgets/manila_map_picker.dart';
 import '../widgets/responsive_container.dart';
 
@@ -765,17 +766,27 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                     ),
                   ),
                 ]
-              : centers.asMap().entries.map((entry) {
-                  return _buildShelterCard(
-                    context,
-                    entry.value,
-                    emergency,
-                    entry.key == 0,
-                    isDark,
-                    isFil,
-                    isSplit,
-                  );
-                }).toList();
+              : [
+                  ...centers.asMap().entries.map((entry) {
+                    return _buildShelterCard(
+                      context,
+                      entry.value,
+                      emergency,
+                      entry.key == 0,
+                      isDark,
+                      isFil,
+                      isSplit,
+                    );
+                  }),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: DataSourceDisclaimer(
+                      isDark: isDark,
+                      isFil: isFil,
+                      includeRouting: true,
+                    ),
+                  ),
+                ];
 
           if (isSplit) {
             return Column(

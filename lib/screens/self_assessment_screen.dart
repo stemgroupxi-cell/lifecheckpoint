@@ -27,6 +27,7 @@ class _SelfAssessmentScreenState extends State<SelfAssessmentScreen> {
   int _usabilityScore = 3;
   int _offlineReliabilityScore = 3;
   int _preparednessImpactScore = 3;
+  String _respondentRole = 'resident';
   bool _surveySubmitted = false;
   bool _isSubmitting = false;
   bool _privacyConsented = false;
@@ -58,6 +59,7 @@ class _SelfAssessmentScreenState extends State<SelfAssessmentScreen> {
           _usabilityScore = map['usability'] ?? 3;
           _offlineReliabilityScore = map['reliability'] ?? 3;
           _preparednessImpactScore = map['effectiveness'] ?? 3;
+          _respondentRole = (map['respondentRole'] ?? 'resident').toString();
           _surveySubmitted = map['submitted'] ?? false;
         });
       }
@@ -88,6 +90,7 @@ class _SelfAssessmentScreenState extends State<SelfAssessmentScreen> {
           'usability': _usabilityScore,
           'reliability': _offlineReliabilityScore,
           'effectiveness': _preparednessImpactScore,
+          'respondentRole': _respondentRole,
           'submitted': true,
           'timestamp': DateTime.now().toIso8601String(),
         }),
@@ -97,6 +100,7 @@ class _SelfAssessmentScreenState extends State<SelfAssessmentScreen> {
     final auth = context.read<AuthProvider>();
     final res = await auth.submitEvaluation(
       respondentLabel: _respondentCtrl.text,
+      respondentRole: _respondentRole,
       functionalityScore: _functionalityScore,
       usabilityScore: _usabilityScore,
       reliabilityScore: _offlineReliabilityScore,
@@ -491,6 +495,47 @@ class _SelfAssessmentScreenState extends State<SelfAssessmentScreen> {
                       (v) => setState(() => _preparednessImpactScore = v),
                     ),
                     const SizedBox(height: 8),
+                    Text(
+                      isFil ? 'Kategorya ng Respondent' : 'Respondent Category',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: headingColor,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        (
+                          id: 'resident',
+                          label: isFil ? 'Residente (Maynila)' : 'Manila Resident',
+                        ),
+                        (
+                          id: 'drrm',
+                          label: isFil ? 'DRRM / Responder' : 'DRRM / Responder',
+                        ),
+                        (
+                          id: 'it_expert',
+                          label: isFil ? 'IT / Engineering Expert' : 'IT / Expert Panel',
+                        ),
+                        (
+                          id: 'other',
+                          label: isFil ? 'Iba pa' : 'Other',
+                        ),
+                      ]
+                          .map(
+                            (r) => ChoiceChip(
+                              label: Text(r.label, style: const TextStyle(fontSize: 12.5)),
+                              selected: _respondentRole == r.id,
+                              onSelected: (_) =>
+                                  setState(() => _respondentRole = r.id),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: _respondentCtrl,
                       decoration: InputDecoration(
