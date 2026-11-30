@@ -53,3 +53,7 @@ void stopCameraTorch() {}
 bool printHtmlDocument(String html) => false;
 
 Future<String?> pickTextFile({String accept = '.json'}) async => null;
+
+Future<({bool active, String version, int assetCount})>
+    getLivePwaCacheStatus() async =>
+        (active: false, version: '', assetCount: 0);

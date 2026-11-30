@@ -581,6 +581,42 @@
       });
     };
 
+    // Real live browser Service Worker + Cache API inspection (zero hardcoded labels)
+    window.__lcGetPwaCacheStatus = async function () {
+      try {
+        var controlled =
+          'serviceWorker' in navigator && !!navigator.serviceWorker.controller;
+        var version = '';
+        var assetCount = 0;
+        if ('caches' in window) {
+          var keys = await caches.keys();
+          var appCaches = keys
+            .filter(function (k) { return k.indexOf('lifecheckpoint-pwa-') === 0; })
+            .sort();
+          if (appCaches.length > 0) {
+            var latest = appCaches[appCaches.length - 1];
+            version = latest.replace('lifecheckpoint-pwa-', '');
+            var cache = await caches.open(latest);
+            var entries = await cache.keys();
+            assetCount = entries.length;
+          }
+        }
+        return JSON.stringify({
+          active: controlled && assetCount > 0,
+          controlled: controlled,
+          version: version,
+          assetCount: assetCount,
+        });
+      } catch (e) {
+        return JSON.stringify({
+          active: false,
+          controlled: false,
+          version: '',
+          assetCount: 0,
+        });
+      }
+    };
+
     window.addEventListener('flutter-first-frame', function () {
       var splash = document.getElementById('lc-splash');
       if (splash) {

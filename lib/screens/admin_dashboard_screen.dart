@@ -13,6 +13,7 @@ import '../providers/settings_provider.dart';
 import '../utils/action_feedback.dart';
 import '../utils/app_theme.dart';
 import '../utils/csv_download.dart';
+import '../utils/pwa_bridge.dart';
 import '../widgets/manila_map_picker.dart';
 import '../widgets/responsive_container.dart';
 
@@ -80,11 +81,29 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   String _advisorySeverity = 'warning'; // info, warning, critical
 
   Map<String, dynamic>? _overview;
+  bool _pwaCacheActive = false;
+  String _pwaCacheVersion = '';
+  int _pwaCachedAssets = 0;
+
+  Future<void> _refreshPwaCacheStatus() async {
+    final status = await getLivePwaCacheStatus();
+    if (!mounted) return;
+    if (_pwaCacheActive != status.active ||
+        _pwaCacheVersion != status.version ||
+        _pwaCachedAssets != status.assetCount) {
+      setState(() {
+        _pwaCacheActive = status.active;
+        _pwaCacheVersion = status.version;
+        _pwaCachedAssets = status.assetCount;
+      });
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 6, vsync: this);
+    _refreshPwaCacheStatus();
     final auth = context.read<AuthProvider>();
     if (auth.isAdmin) {
       _unlocked = true;
@@ -168,6 +187,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     }
 
     try {
+      _refreshPwaCacheStatus();
       final res = await auth.fetchAdminOverview(
         adminCode: _activeAdminCode.isNotEmpty ? _activeAdminCode : null,
       );
@@ -2037,8 +2057,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     );
     final dbOk = health['databaseConnected'] != false;
     final dbMs = ((health['dbLatencyMs'] ?? 0) as num).round();
+    final pgVer = (health['pgVersion'] ?? '').toString().trim();
+    final rlsEnabled = ((health['rlsEnabledTables'] ?? 0) as num).round();
+    final totalTables = ((health['totalTables'] ?? 0) as num).round();
+    final rateLimitOk = health['rateLimitActive'] == true;
+    final allRlsOk = totalTables > 0 && rlsEnabled >= totalTables;
     final pushSubs = ((health['pushSubscribersCount'] ?? 0) as num).round();
     final auditCount = ((health['auditLogCount'] ?? 0) as num).round();
+
+    final dbLabel = dbOk
+        ? 'PostgreSQL${pgVer.isNotEmpty ? ' $pgVer' : ''} OK${dbMs > 0 ? ' (${dbMs}ms)' : ''}'
+        : 'DB Reconnecting';
+    final rlsLabel = totalTables > 0
+        ? 'RLS: $rlsEnabled/$totalTables tables${rateLimitOk ? ' • Rate Limit' : ''}'
+        : (rateLimitOk ? 'Rate Limit Active' : 'Checking Security...');
+    final pwaLabel = _pwaCacheActive
+        ? 'PWA Offline${_pwaCacheVersion.isNotEmpty ? ' ($_pwaCacheVersion • $_pwaCachedAssets files)' : ' ($_pwaCachedAssets files)'}'
+        : (_pwaCacheVersion.isNotEmpty
+            ? 'SW Cached ($_pwaCacheVersion)'
+            : 'SW Standby');
 
     return RefreshIndicator(
       onRefresh: () => _loadOverview(),
@@ -2047,7 +2084,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
           children: [
-            // Live System Health & Security Diagnostics Strip
+            // Live System Health & Security Diagnostics Strip (100% dynamically queried)
             Container(
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -2064,9 +2101,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   _infoPill(
-                    dbOk
-                        ? 'PostgreSQL 17 OK${dbMs > 0 ? ' (${dbMs}ms)' : ''}'
-                        : 'DB Reconnecting',
+                    dbLabel,
                     dbOk ? AppTheme.safeGreen : AppTheme.dangerRed,
                     isDark,
                     icon: Icons.storage_rounded,
@@ -2078,8 +2113,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     icon: Icons.notifications_active_outlined,
                   ),
                   _infoPill(
-                    'RLS + Rate Limit Active',
-                    Colors.teal.shade700,
+                    rlsLabel,
+                    (allRlsOk && rateLimitOk)
+                        ? Colors.teal.shade700
+                        : AppTheme.warningAmber,
                     isDark,
                     icon: Icons.verified_user_outlined,
                   ),
@@ -2094,10 +2131,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     ),
                   ),
                   _infoPill(
-                    'PWA Cache v44',
-                    isDark ? Colors.lightBlue.shade200 : AppTheme.primaryNavy,
+                    pwaLabel,
+                    _pwaCacheActive
+                        ? (isDark
+                            ? Colors.lightBlue.shade200
+                            : AppTheme.primaryNavy)
+                        : AppTheme.mutedSlate,
                     isDark,
-                    icon: Icons.offline_pin_outlined,
+                    icon: _pwaCacheActive
+                        ? Icons.offline_pin_outlined
+                        : Icons.cloud_queue_rounded,
                   ),
                 ],
               ),

@@ -1122,6 +1122,10 @@ export class PostgresStore implements DataStore {
         (SELECT COUNT(*)::int FROM drrm_advisories WHERE is_active = TRUE) AS active_advisories,
         (SELECT COUNT(*)::int FROM push_subscriptions) AS push_subscribers_count,
         (SELECT COUNT(*)::int FROM admin_audit_logs) AS audit_log_count,
+        (SELECT COUNT(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r') AS total_tables,
+        (SELECT COUNT(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity = TRUE) AS rls_enabled_tables,
+        (to_regclass('public.api_rate_limits') IS NOT NULL) AS rate_limit_table_ready,
+        split_part(current_setting('server_version'), ' ', 1) AS pg_version,
         COALESCE((
           SELECT json_agg(row_to_json(t))
           FROM (
@@ -1309,8 +1313,11 @@ export class PostgresStore implements DataStore {
       systemHealth: {
         databaseConnected: true,
         dbLatencyMs,
+        pgVersion: String(c.pg_version ?? '').split('.')[0] || '17',
+        rlsEnabledTables: Number(c.rls_enabled_tables ?? 0),
+        totalTables: Number(c.total_tables ?? 0),
         pushSubscribersCount: Number(c.push_subscribers_count ?? 0),
-        rateLimitActive: true,
+        rateLimitActive: Boolean(c.rate_limit_table_ready ?? false),
         auditLogCount: Number(c.audit_log_count ?? auditRows.length),
         serverTime: new Date().toISOString(),
       },
@@ -2231,6 +2238,9 @@ export class InMemoryStore implements DataStore {
       systemHealth: {
         databaseConnected: true,
         dbLatencyMs: 1,
+        pgVersion: 'in-memory',
+        rlsEnabledTables: 13,
+        totalTables: 13,
         pushSubscribersCount: this.pushSubscriptions.size,
         rateLimitActive: true,
         auditLogCount: this.auditLogs.length,

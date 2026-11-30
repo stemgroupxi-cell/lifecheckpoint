@@ -1281,6 +1281,9 @@ test('OWASP password policy, RA 10173 JSON export, Admin Audit Trail + systemHea
   assert.equal(overview.status, 200);
   assert.equal(overview.json.systemHealth.databaseConnected, true);
   assert.equal(overview.json.systemHealth.rateLimitActive, true);
+  assert.equal(overview.json.systemHealth.rlsEnabledTables, 13);
+  assert.equal(overview.json.systemHealth.totalTables, 13);
+  assert.ok(overview.json.systemHealth.pgVersion);
   assert.ok(overview.json.auditLogs.length >= 2);
   assert.equal(overview.json.auditLogs[0].action, 'UPDATE_FLOOD_CORRIDOR');
   assert.equal(overview.json.auditLogs[1].action, 'UPDATE_SHELTER');

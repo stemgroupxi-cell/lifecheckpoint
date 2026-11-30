@@ -59,6 +59,9 @@ external bool _jsPrintHtmlDocument(String html);
 @JS('__lcPickTextFile')
 external JSPromise<JSString> _jsPickTextFile(String accept);
 
+@JS('__lcGetPwaCacheStatus')
+external JSPromise<JSString> _jsGetPwaCacheStatus();
+
 bool isDeviceOnline() {
   try {
     return web.window.navigator.onLine;
@@ -248,5 +251,26 @@ Future<String?> pickTextFile({String accept = '.json'}) async {
     return text.isEmpty ? null : text;
   } catch (_) {
     return null;
+  }
+}
+
+Future<({bool active, String version, int assetCount})>
+    getLivePwaCacheStatus() async {
+  try {
+    final raw = (await _jsGetPwaCacheStatus().toDart).toDart;
+    if (raw.isEmpty) {
+      return (active: false, version: '', assetCount: 0);
+    }
+    final decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      return (
+        active: decoded['active'] == true,
+        version: (decoded['version'] ?? '').toString(),
+        assetCount: ((decoded['assetCount'] ?? 0) as num).round(),
+      );
+    }
+    return (active: false, version: '', assetCount: 0);
+  } catch (_) {
+    return (active: false, version: '', assetCount: 0);
   }
 }

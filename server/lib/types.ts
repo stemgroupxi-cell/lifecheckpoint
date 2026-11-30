@@ -172,6 +172,9 @@ export interface AdminAuditLogRecord {
 export interface SystemHealthSnapshot {
   databaseConnected: boolean;
   dbLatencyMs: number;
+  pgVersion: string;
+  rlsEnabledTables: number;
+  totalTables: number;
   pushSubscribersCount: number;
   rateLimitActive: boolean;
   auditLogCount: number;
