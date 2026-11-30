@@ -886,8 +886,8 @@ test('API rate limiting enforces 429 with Retry-After on login and evaluations',
   const store = new InMemoryStore();
   const ipHeaders = { 'x-forwarded-for': '203.177.10.5' };
 
-  // 1. Evaluations limited to 10/hr per IP
-  for (let i = 0; i < 10; i++) {
+  // 1. Evaluations limited to 60/hr per IP (classroom/CGNAT-friendly ceiling)
+  for (let i = 0; i < 60; i++) {
     const res = await callApi(store, '/evaluations', {
       method: 'POST',
       headers: ipHeaders,
@@ -912,6 +912,14 @@ test('API rate limiting enforces 429 with Retry-After on login and evaluations',
   });
   assert.equal(blockedEval.status, 429);
   assert.ok(Number(blockedEval.headers.get('retry-after')) >= 1);
+
+  // 1b. Oversized JSON payload (>128 KB) is rejected with 413 Payload Too Large
+  const oversized = await callApi(store, '/auth/login', {
+    method: 'POST',
+    headers: { 'x-forwarded-for': '203.177.10.12' },
+    body: { email: 'test@manila.ph', password: 'x'.repeat(140_000) },
+  });
+  assert.equal(oversized.status, 413);
 
   // 2. Login brute-force protection triggers 429 after 15 failed attempts for same IP+email
   for (let i = 0; i < 15; i++) {

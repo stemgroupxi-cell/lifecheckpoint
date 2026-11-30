@@ -1489,6 +1489,8 @@ export class PostgresStore implements DataStore {
     return rows.length > 0 ? mapFloodCorridorRow(rows[0]) : null;
   }
 
+  private lastRateLimitPruneAt = 0;
+
   async checkRateLimit(
     key: string,
     maxRequests: number,
@@ -1510,6 +1512,16 @@ export class PostgresStore implements DataStore {
         END
       RETURNING hit_count, EXTRACT(EPOCH FROM (window_start + (${windowSeconds} * INTERVAL '1 second') - NOW()))::int AS retry_after
     `;
+
+    // Opportunistic non-blocking prune of expired rate-limit rows (max once per 10 mins per warm instance)
+    const nowMs = Date.now();
+    if (nowMs - this.lastRateLimitPruneAt > 10 * 60 * 1000) {
+      this.lastRateLimitPruneAt = nowMs;
+      sql`DELETE FROM api_rate_limits WHERE window_start < NOW() - INTERVAL '24 hours'`.catch(
+        () => {},
+      );
+    }
+
     const count = Number(rows[0]?.hit_count ?? 1);
     const retryAfter = Math.max(1, Number(rows[0]?.retry_after ?? windowSeconds));
     const allowed = count <= maxRequests;
@@ -2342,6 +2354,12 @@ export class InMemoryStore implements DataStore {
     windowMs: number,
   ): Promise<RateLimitResult> {
     const now = Date.now();
+    if (this.rateLimits.size > 500) {
+      const cutoff = now - 24 * 60 * 60 * 1000;
+      for (const [k, v] of this.rateLimits.entries()) {
+        if (v.windowStartMs < cutoff) this.rateLimits.delete(k);
+      }
+    }
     const existing = this.rateLimits.get(key);
     if (!existing || now - existing.windowStartMs >= windowMs) {
       this.rateLimits.set(key, { count: 1, windowStartMs: now });

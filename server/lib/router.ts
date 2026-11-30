@@ -36,6 +36,14 @@ const TELEMETRY_TTL_MS = 10 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 const RESET_RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_PLAN_JSON_BYTES = 32_768;
+const MAX_REQUEST_BODY_BYTES = 131_072; // 128 KB global JSON safety cap
+
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super('Request payload exceeds maximum allowed size.');
+    this.name = 'PayloadTooLargeError';
+  }
+}
 const EMAIL_REGEX = /^[^\s@<>\r\n]+@[^\s@<>\r\n]+\.[^\s@<>\r\n]+$/;
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -162,8 +170,22 @@ function normalizeApiPath(rawUrl: string): string {
 }
 
 async function parseJsonBody(req: Request): Promise<Record<string, unknown>> {
+  const contentLength = Number(req.headers.get('content-length') ?? 0);
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BODY_BYTES) {
+    throw new PayloadTooLargeError();
+  }
+  let rawText = '';
   try {
-    const body = await req.json();
+    rawText = await req.text();
+  } catch {
+    return {};
+  }
+  if (Buffer.byteLength(rawText, 'utf8') > MAX_REQUEST_BODY_BYTES) {
+    throw new PayloadTooLargeError();
+  }
+  if (!rawText.trim()) return {};
+  try {
+    const body = JSON.parse(rawText);
     return body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
   } catch {
     return {};
@@ -448,7 +470,7 @@ export async function handleApiRequest(
       const limited = await checkRateLimitOrReject(
         store,
         `register:${ip}`,
-        15,
+        40,
         60 * 60 * 1000,
       );
       if (limited) return limited;
@@ -1862,7 +1884,7 @@ export async function handleApiRequest(
       const limited = await checkRateLimitOrReject(
         store,
         `eval:${ip}`,
-        10,
+        60,
         60 * 60 * 1000,
       );
       if (limited) return limited;
@@ -2006,6 +2028,12 @@ export async function handleApiRequest(
 
     return json({ error: `Route not found: ${method} ${path}` }, 404);
   } catch (err) {
+    if (err instanceof PayloadTooLargeError) {
+      return json(
+        { error: 'Request payload exceeds the 128 KB safety limit.' },
+        413,
+      );
+    }
     console.error('[LifeCheckpoint API Error]', err);
     return json(
       { error: 'Temporary server error. Please try again shortly.' },
