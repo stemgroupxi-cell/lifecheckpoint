@@ -61,20 +61,31 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
       }
       return;
     }
-    if (!force &&
-        _loadedMembersHouseholdId == auth.householdId &&
-        _members.isNotEmpty) {
+    final targetHouseholdId = auth.householdId;
+    final householdChanged = _loadedMembersHouseholdId != targetHouseholdId;
+    if (!force && !householdChanged && _members.isNotEmpty) {
       return;
     }
-    if (_loadingMembers) return;
-    setState(() => _loadingMembers = true);
+    if (_loadingMembers && !householdChanged) return;
+    setState(() {
+      _loadingMembers = true;
+      if (force || householdChanged) {
+        _members = [];
+        _loadedMembersHouseholdId = null;
+      }
+    });
     final res = await auth.fetchHouseholdMembers();
     if (!mounted) return;
+    // Discard stale responses if the user signed out or switched households mid-flight
+    if (!auth.isAuthenticated || auth.householdId != targetHouseholdId) {
+      setState(() => _loadingMembers = false);
+      return;
+    }
     setState(() {
       _loadingMembers = false;
       if (res.ok) {
         _members = res.members;
-        _loadedMembersHouseholdId = auth.householdId;
+        _loadedMembersHouseholdId = targetHouseholdId;
       }
     });
   }
@@ -155,7 +166,11 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    setState(() => _leavingHousehold = true);
+    setState(() {
+      _leavingHousehold = true;
+      _members = [];
+      _loadedMembersHouseholdId = null;
+    });
     final res = await auth.leaveHousehold();
     if (!mounted) return;
     setState(() => _leavingHousehold = false);
@@ -1464,6 +1479,43 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
     Color subtleText,
     Color accentNavy,
   ) {
+    final isLargeText = context.read<SettingsProvider>().isLargeText;
+    final stackButtons =
+        MediaQuery.sizeOf(context).width < 400 && isLargeText;
+
+    final exportBtn = FilledButton.tonalIcon(
+      icon: const Icon(Icons.download_rounded, size: 18),
+      label: Text(
+        isFil ? 'I-export JSON' : 'Export Data (JSON)',
+      ),
+      onPressed: () => _exportMyDataJson(auth, isFil),
+    );
+    final restoreBtn = OutlinedButton.icon(
+      icon: const Icon(Icons.upload_file_rounded, size: 18),
+      label: Text(
+        isFil ? 'I-restore Backup' : 'Restore JSON',
+      ),
+      onPressed: () => _restoreBackupJson(auth, isFil),
+    );
+    final noticeBtn = OutlinedButton.icon(
+      icon: const Icon(Icons.policy_outlined, size: 18),
+      label: Text(isFil ? 'Privacy Notice' : 'Privacy Notice'),
+      onPressed: () => PrivacyNoticeDialog.show(context, isFil: isFil),
+    );
+    final eraseBtn = OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppTheme.dangerRed,
+        side: BorderSide(
+          color: AppTheme.dangerRed.withAlpha(150),
+        ),
+      ),
+      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+      label: Text(
+        isFil ? 'Burahin Lokal' : 'Erase Local Data',
+      ),
+      onPressed: () => _confirmEraseLocalData(auth, isFil),
+    );
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1497,59 +1549,32 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
             ),
             const SizedBox(height: 12),
             if (!auth.isAdmin) ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      icon: const Icon(Icons.download_rounded, size: 18),
-                      label: Text(
-                        isFil ? 'I-export JSON' : 'Export Data (JSON)',
-                      ),
-                      onPressed: () => _exportMyDataJson(auth, isFil),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.upload_file_rounded, size: 18),
-                      label: Text(
-                        isFil ? 'I-restore Backup' : 'Restore JSON',
-                      ),
-                      onPressed: () => _restoreBackupJson(auth, isFil),
-                    ),
-                  ),
-                ],
-              ),
+              if (stackButtons) ...[
+                SizedBox(width: double.infinity, child: exportBtn),
+                const SizedBox(height: 8),
+                SizedBox(width: double.infinity, child: restoreBtn),
+              ] else
+                Row(
+                  children: [
+                    Expanded(child: exportBtn),
+                    const SizedBox(width: 8),
+                    Expanded(child: restoreBtn),
+                  ],
+                ),
               const SizedBox(height: 8),
             ],
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    icon: const Icon(Icons.policy_outlined, size: 18),
-                    label: Text(isFil ? 'Privacy Notice' : 'Privacy Notice'),
-                    onPressed: () =>
-                        PrivacyNoticeDialog.show(context, isFil: isFil),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.dangerRed,
-                      side: BorderSide(
-                        color: AppTheme.dangerRed.withAlpha(150),
-                      ),
-                    ),
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: Text(
-                      isFil ? 'Burahin Lokal' : 'Erase Local Data',
-                    ),
-                    onPressed: () => _confirmEraseLocalData(auth, isFil),
-                  ),
-                ),
-              ],
-            ),
+            if (stackButtons) ...[
+              SizedBox(width: double.infinity, child: noticeBtn),
+              const SizedBox(height: 8),
+              SizedBox(width: double.infinity, child: eraseBtn),
+            ] else
+              Row(
+                children: [
+                  Expanded(child: noticeBtn),
+                  const SizedBox(width: 8),
+                  Expanded(child: eraseBtn),
+                ],
+              ),
             if (auth.isAuthenticated && !auth.isAdmin) ...[
               const SizedBox(height: 8),
               SizedBox(

@@ -290,6 +290,7 @@ class MonitoringProvider extends ChangeNotifier {
   bool _alertsEnabled = false;
   bool _webPushActive = false;
   bool _isPollingAdvisories = false;
+  bool _isRefreshingCorridors = false;
   Timer? _advisoryPollTimer;
 
   Future<Map<String, dynamic>?> Function(double lat, double lng)?
@@ -554,6 +555,7 @@ class MonitoringProvider extends ChangeNotifier {
   }
 
   Future<void> refreshLiveFeeds({double? lat, double? lng}) async {
+    if (_isRefreshing) return;
     if (lat != null) _lastLat = lat;
     if (lng != null) _lastLng = lng;
 
@@ -803,7 +805,12 @@ class MonitoringProvider extends ChangeNotifier {
   }
 
   Future<void> refreshFloodCorridors({bool notify = true}) async {
-    if (floodCorridorsFetcher == null || !isDeviceOnline()) return;
+    if (floodCorridorsFetcher == null ||
+        _isRefreshingCorridors ||
+        !isDeviceOnline()) {
+      return;
+    }
+    _isRefreshingCorridors = true;
     try {
       final raw = await floodCorridorsFetcher!();
       if (raw.isNotEmpty) {
@@ -811,7 +818,10 @@ class MonitoringProvider extends ChangeNotifier {
         await _saveCache();
         if (notify) notifyListeners();
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _isRefreshingCorridors = false;
+    }
   }
 
   Future<void> _saveCache() async {

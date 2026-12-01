@@ -456,6 +456,21 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
     )
   `;
 
+  const coreTables = [
+    'households',
+    'users',
+    'kit_items',
+    'safety_checkins',
+    'evacuation_centers',
+    'telemetry_cache',
+    'iso_evaluations',
+    'drrm_advisories',
+  ] as const;
+  for (const table of coreTables) {
+    await sql.unsafe(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+    await safeRevokeTable(sql, table);
+  }
+
   await ensurePushTables(sql);
   await ensureFloodCorridorsTable(sql);
   await ensureRateLimitsTable(sql);
