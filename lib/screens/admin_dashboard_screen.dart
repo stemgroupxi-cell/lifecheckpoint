@@ -133,7 +133,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     _autoRefreshTimer?.cancel();
     if (!_autoRefreshEnabled || !_unlocked) return;
     _autoRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted && _unlocked && !_isLoading && !_isOverviewInFlight) {
+      if (mounted &&
+          _unlocked &&
+          !_isLoading &&
+          !_isOverviewInFlight &&
+          isDeviceOnline()) {
         _loadOverview(silent: true);
       }
     });
@@ -178,6 +182,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     bool silent = false,
   }) async {
     if (_isOverviewInFlight && silent) return;
+    if (!isDeviceOnline()) {
+      if (!silent && mounted) {
+        const offlineMsg =
+            'Device is offline — reconnect to load live DRRM portal data.';
+        setState(() {
+          _isLoading = false;
+          _error = offlineMsg;
+        });
+        if (!fromUnlock && _overview != null) {
+          _showSnack(offlineMsg, isError: true);
+        }
+      }
+      return;
+    }
     _isOverviewInFlight = true;
     final auth = context.read<AuthProvider>();
     if (!silent) {
@@ -194,6 +212,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       );
 
       if (!mounted) return;
+      final hadOverview = _overview != null;
+      final errMsg = res.error ?? 'Invalid Admin Code or server unreachable.';
       setState(() {
         _isLoading = false;
         if (res.ok && res.data != null) {
@@ -203,9 +223,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           _error = null;
         } else if (!silent) {
           if (fromUnlock) _unlocked = false;
-          _error = res.error ?? 'Invalid Admin Code or server unreachable.';
+          _error = errMsg;
         }
       });
+      if (!res.ok && !silent && !fromUnlock && hadOverview && mounted) {
+        _showSnack(errMsg, isError: true);
+      }
 
       // Keep local Nearby Map shelters immediately synced with Admin changes
       if (res.ok && res.data != null && mounted) {
@@ -1935,17 +1958,66 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       ),
       body: _isLoading && _overview == null
           ? const Center(child: CircularProgressIndicator())
-          : TabBarView(
-              controller: _tabController,
-              children: [
-                _buildOverviewTab(isDark, headingColor, subtleText),
-                _buildSheltersTab(isDark, headingColor, subtleText),
-                _buildCheckinsTab(isDark, headingColor, subtleText),
-                _buildAdvisoriesTab(isDark, headingColor, subtleText),
-                _buildSurveyTab(isDark, headingColor, subtleText),
-                _buildAuditLogTab(isDark, headingColor, subtleText),
-              ],
-            ),
+          : _overview == null && _error != null
+              ? Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 440),
+                      child: Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.cloud_off_rounded,
+                                size: 42,
+                                color: AppTheme.warningAmber,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'Unable to Load Live DRRM Data',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: headingColor,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                _error!,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: subtleText,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              FilledButton.icon(
+                                icon: const Icon(Icons.refresh_rounded, size: 18),
+                                label: const Text('Retry Connection'),
+                                onPressed: () => _loadOverview(),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              : TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildOverviewTab(isDark, headingColor, subtleText),
+                    _buildSheltersTab(isDark, headingColor, subtleText),
+                    _buildCheckinsTab(isDark, headingColor, subtleText),
+                    _buildAdvisoriesTab(isDark, headingColor, subtleText),
+                    _buildSurveyTab(isDark, headingColor, subtleText),
+                    _buildAuditLogTab(isDark, headingColor, subtleText),
+                  ],
+                ),
     );
   }
 
@@ -2056,7 +2128,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     final health = Map<String, dynamic>.from(
       _overview?['systemHealth'] as Map? ?? {},
     );
-    final dbOk = health['databaseConnected'] != false;
+    final deviceOnline = isDeviceOnline();
+    final dbOk =
+        deviceOnline && _overview != null && health['databaseConnected'] == true;
     final dbMs = ((health['dbLatencyMs'] ?? 0) as num).round();
     final pgVer = (health['pgVersion'] ?? '').toString().trim();
     final rlsEnabled = ((health['rlsEnabledTables'] ?? 0) as num).round();
@@ -2066,9 +2140,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     final pushSubs = ((health['pushSubscribersCount'] ?? 0) as num).round();
     final auditCount = ((health['auditLogCount'] ?? 0) as num).round();
 
-    final dbLabel = dbOk
-        ? 'PostgreSQL${pgVer.isNotEmpty ? ' $pgVer' : ''} OK${dbMs > 0 ? ' (${dbMs}ms)' : ''}'
-        : 'DB Reconnecting';
+    final dbLabel = !deviceOnline
+        ? 'Offline Mode'
+        : (dbOk
+            ? 'PostgreSQL${pgVer.isNotEmpty ? ' $pgVer' : ''} OK${dbMs > 0 ? ' (${dbMs}ms)' : ''}'
+            : 'DB Reconnecting');
     final rlsLabel = totalTables > 0
         ? 'RLS: $rlsEnabled/$totalTables tables${rateLimitOk ? ' • Rate Limit' : ''}'
         : (rateLimitOk ? 'Rate Limit Active' : 'Checking Security...');
@@ -2078,10 +2154,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
             ? 'SW Cached ($_pwaCacheVersion)'
             : 'SW Standby');
 
-    final overallHealthy = dbOk && (totalTables == 0 || (allRlsOk && rateLimitOk));
-    final statusDotColor = !dbOk
-        ? AppTheme.dangerRed
-        : (overallHealthy ? AppTheme.safeGreen : AppTheme.warningAmber);
+    final overallHealthy =
+        dbOk && (totalTables == 0 || (allRlsOk && rateLimitOk));
+    final statusDotColor = !deviceOnline
+        ? AppTheme.warningAmber
+        : (!dbOk
+            ? AppTheme.dangerRed
+            : (overallHealthy ? AppTheme.safeGreen : AppTheme.warningAmber));
 
     return RefreshIndicator(
       onRefresh: () => _loadOverview(),
@@ -2125,8 +2204,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                           const SizedBox(width: 9),
                           Expanded(
                             child: Text(
-                              '${dbOk ? 'System Online' : 'Reconnecting...'}'
-                              '${dbMs > 0 ? ' (${dbMs}ms)' : ''}'
+                              '${!deviceOnline ? 'Offline (Cached)' : (dbOk ? 'System Online' : 'Reconnecting...')}'
+                              '${deviceOnline && dbMs > 0 ? ' (${dbMs}ms)' : ''}'
                               ' • Push: $pushSubs'
                               ' • Audit: $auditCount',
                               maxLines: 1,
@@ -2361,16 +2440,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               ),
             ),
             const SizedBox(height: 20),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: Text(
-                    'Synced Households (${households.length})',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: headingColor,
-                    ),
+                Text(
+                  'Synced Households (${households.length})',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: headingColor,
                   ),
                 ),
                 Text(
@@ -2592,26 +2673,28 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
           children: [
-            Row(
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'City of Manila Shelters (${shelters.length}/${allShelters.length})',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: headingColor,
-                        ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'City of Manila Shelters (${shelters.length}/${allShelters.length})',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: headingColor,
                       ),
-                      Text(
-                        'Instant Open / Standby switches, full editing, and map pin placement.',
-                        style: TextStyle(fontSize: 13, color: subtleText),
-                      ),
-                    ],
-                  ),
+                    ),
+                    Text(
+                      'Instant Open / Standby switches, full editing, and map pin placement.',
+                      style: TextStyle(fontSize: 13, color: subtleText),
+                    ),
+                  ],
                 ),
                 FilledButton.icon(
                   icon: const Icon(Icons.add_location_alt_outlined, size: 18),
@@ -3808,10 +3891,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              'Posted by ${a['authorName'] ?? 'DRRM Admin'}',
-                              style: TextStyle(fontSize: 12, color: subtleText),
+                            Expanded(
+                              child: Text(
+                                'Posted by ${a['authorName'] ?? 'DRRM Admin'}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: subtleText),
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             TextButton.icon(
                               style: TextButton.styleFrom(
                                 foregroundColor: AppTheme.dangerRed,
@@ -3987,35 +4075,41 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: color.withAlpha(isDark ? 45 : 20),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                action.replaceAll('_', ' '),
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: color,
+                        SizedBox(
+                          width: double.infinity,
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: color.withAlpha(isDark ? 45 : 20),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  action.replaceAll('_', ' '),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: color,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              tsText,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: subtleText,
+                              Text(
+                                tsText,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: subtleText,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 7),
                         Text(
@@ -4364,21 +4458,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   ),
                 ),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: interp.color.withAlpha(isDark ? 45 : 20),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  interp.label,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: interp.color,
-                  ),
-                ),
-              ),
               const SizedBox(width: 8),
               Text(
                 '${score.toStringAsFixed(2)} ± ${sdVal.toStringAsFixed(2)}',
@@ -4389,6 +4468,22 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: interp.color.withAlpha(isDark ? 45 : 20),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              interp.label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: interp.color,
+              ),
+            ),
           ),
           const SizedBox(height: 5),
           ClipRRect(
