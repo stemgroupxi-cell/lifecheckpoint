@@ -301,6 +301,33 @@ test('admin overview, official shelter publish/delete, and strict RBAC', async (
     },
   });
 
+  await callApi(store, '/plan', {
+    method: 'PUT',
+    token: hhUser.json.token,
+    body: {
+      householdName: 'Santos Household',
+      homeAddress: 'Brgy 672, Paco, Manila',
+      primaryMeetingPoint: 'Paco Arena',
+      members: [
+        {
+          id: 'm1',
+          name: 'Lola Rosa',
+          roleOrAge: 'Grandmother, 74',
+          bloodType: 'O+',
+          medicalConditions: 'Hypertension',
+        },
+      ],
+      personalContacts: [
+        {
+          id: 'c1',
+          name: 'Pedro Santos',
+          agencyOrRelationship: 'Father',
+          phoneNumber: '0917-555-1234',
+        },
+      ],
+    },
+  });
+
   await callApi(store, '/checkins', {
     method: 'POST',
     token: hhUser.json.token,
@@ -326,6 +353,14 @@ test('admin overview, official shelter publish/delete, and strict RBAC', async (
   assert.equal(okOverview.json.counts.households, 1);
   assert.equal(okOverview.json.counts.checkinsNeedingHelp, 1);
   assert.equal(okOverview.json.recentCheckins.length, 1);
+  assert.equal(okOverview.json.households[0].homeAddress, 'Brgy 672, Paco, Manila');
+  assert.equal(okOverview.json.households[0].accounts[0].fullName, 'Santos Family');
+  assert.equal(okOverview.json.households[0].accounts[0].email, 'family@manila.ph');
+  assert.equal(okOverview.json.households[0].familyMembers[0].name, 'Lola Rosa');
+  assert.equal(okOverview.json.households[0].emergencyContacts[0].phoneNumber, '0917-555-1234');
+  assert.equal(okOverview.json.recentCheckins[0].authorEmail, 'family@manila.ph');
+  assert.equal(okOverview.json.recentCheckins[0].homeAddress, 'Brgy 672, Paco, Manila');
+  assert.equal(okOverview.json.recentCheckins[0].contactPhone, '0917-555-1234');
 
   // Admin can publish, edit, and delete official shelter
   const created = await callApi(store, '/admin/shelters', {

@@ -1317,24 +1317,45 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         ? AppTheme.safeGreen
         : (readiness >= 50 ? AppTheme.warningAmber : AppTheme.dangerRed);
     final updatedAt = DateTime.tryParse((h['updatedAt'] ?? '').toString());
+    final homeAddress = (h['homeAddress'] ?? '').toString().trim();
     final primaryMeet = (h['primaryMeetingPoint'] ?? '').toString().trim();
     final secondaryMeet = (h['secondaryMeetingPoint'] ?? '').toString().trim();
     final code = (h['inviteCode'] ?? '-').toString();
+    final accounts = (h['accounts'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final fallbackEmails = (h['memberEmails'] as List<dynamic>? ?? [])
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final familyMembers = (h['familyMembers'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final emergencyContacts = (h['emergencyContacts'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.88,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                   Row(
                     children: [
                       Expanded(
@@ -1393,6 +1414,321 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     '${h['packedCount'] ?? 0} of ${h['itemCount'] ?? 0} Go-Bag items packed${updatedAt != null ? ' • Last synced ${DateFormat('MMM d, h:mm a').format(updatedAt.toLocal())}' : ''}',
                     style: TextStyle(fontSize: 12.5, color: subtleText),
                   ),
+                  const Divider(height: 24),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Registered Account Holders',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: headingColor,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        'RA 10173 • DRRM Triage',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: subtleText,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (accounts.isNotEmpty)
+                    ...accounts.map((acc) {
+                      final accName =
+                          (acc['fullName'] ?? 'Resident').toString().trim();
+                      final accEmail =
+                          (acc['email'] ?? '').toString().trim();
+                      final joined = DateTime.tryParse(
+                        (acc['createdAt'] ?? '').toString(),
+                      )?.toLocal();
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppTheme.darkElevated
+                              : AppTheme.surfaceBg,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isDark
+                                ? AppTheme.darkBorder
+                                : AppTheme.lightBorder,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 16,
+                              backgroundColor: AppTheme.primaryAccent
+                                  .withAlpha(isDark ? 50 : 22),
+                              child: Icon(
+                                Icons.person_outline_rounded,
+                                size: 17,
+                                color: isDark
+                                    ? Colors.lightBlue.shade200
+                                    : AppTheme.primaryAccent,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    accName,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: headingColor,
+                                    ),
+                                  ),
+                                  if (accEmail.isNotEmpty)
+                                    Text(
+                                      '$accEmail${joined != null ? ' • Joined ${DateFormat('MMM d, y').format(joined)}' : ''}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: subtleText,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (accEmail.isNotEmpty)
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Copy email',
+                                icon: Icon(
+                                  Icons.copy_rounded,
+                                  size: 16,
+                                  color: subtleText,
+                                ),
+                                onPressed: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: accEmail),
+                                  );
+                                  _showSnack('Copied $accEmail');
+                                },
+                              ),
+                          ],
+                        ),
+                      );
+                    })
+                  else if (fallbackEmails.isNotEmpty)
+                    ...fallbackEmails.map(
+                      (email) => Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          '• $email',
+                          style: TextStyle(fontSize: 13, color: headingColor),
+                        ),
+                      ),
+                    )
+                  else
+                    Text(
+                      'No linked resident email available.',
+                      style: TextStyle(fontSize: 13, color: subtleText),
+                    ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Home Address / Barangay',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: headingColor,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.location_on_outlined,
+                        size: 17,
+                        color: homeAddress.isNotEmpty
+                            ? AppTheme.primaryAccent
+                            : subtleText,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          homeAddress.isEmpty
+                              ? 'Not provided in Family Plan yet'
+                              : homeAddress,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: homeAddress.isNotEmpty
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: homeAddress.isNotEmpty
+                                ? headingColor
+                                : subtleText,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (emergencyContacts.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      'Family Emergency Contacts (${emergencyContacts.length})',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: headingColor,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ...emergencyContacts.map((ct) {
+                      final ctName = (ct['name'] ?? 'Contact').toString();
+                      final rel = (ct['relationship'] ?? '').toString().trim();
+                      final phone = (ct['phoneNumber'] ?? '').toString().trim();
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppTheme.darkElevated
+                              : AppTheme.surfaceBg,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isDark
+                                ? AppTheme.darkBorder
+                                : AppTheme.lightBorder,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    rel.isNotEmpty ? '$ctName ($rel)' : ctName,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: headingColor,
+                                    ),
+                                  ),
+                                  Text(
+                                    phone,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: subtleText,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(0, 34),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                              ),
+                              icon: const Icon(Icons.call_rounded, size: 15),
+                              label: const Text(
+                                'Call',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              onPressed: () {
+                                final emergency =
+                                    context.read<EmergencyProvider>();
+                                ActionFeedback.callWithFeedback(
+                                  context,
+                                  emergency,
+                                  phone,
+                                  ctName,
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
+                  if (familyMembers.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      'Family Medical & Blood Profiles (ICE)',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: headingColor,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ...familyMembers.map((m) {
+                      final mName = (m['name'] ?? '').toString();
+                      final role = (m['roleOrAge'] ?? '').toString().trim();
+                      final blood = (m['bloodType'] ?? 'Unknown').toString();
+                      final med = (m['medicalConditions'] ?? 'None').toString();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: 44,
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: AppTheme.dangerRed
+                                    .withAlpha(isDark ? 45 : 22),
+                                borderRadius: BorderRadius.circular(7),
+                                border: Border.all(
+                                  color: AppTheme.dangerRed.withAlpha(110),
+                                ),
+                              ),
+                              child: Text(
+                                blood,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.dangerRed,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    role.isNotEmpty ? '$mName ($role)' : mName,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: headingColor,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Medical / Allergies: $med',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: subtleText,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ],
                   const Divider(height: 24),
                   Text(
                     'Household Size & Composition',
@@ -1514,6 +1850,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               ),
             ),
           ),
+        ),
         ),
       ),
     );
@@ -2033,13 +2370,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     final needHelp = (counts['checkinsNeedingHelp'] ?? 0) as int;
     final activeAdvisories = (counts['activeAdvisories'] ?? 0) as int;
 
-    // Filter + sort households
+    // Filter + sort households (by household name, resident name, email, address, or invite code)
     final q = _householdQuery.trim().toLowerCase();
     final households = rawHouseholds.where((h) {
       if (q.isEmpty) return true;
       final name = (h['name'] ?? '').toString().toLowerCase();
       final code = (h['inviteCode'] ?? '').toString().toLowerCase();
-      return name.contains(q) || code.contains(q);
+      final address = (h['homeAddress'] ?? '').toString().toLowerCase();
+      if (name.contains(q) || code.contains(q) || address.contains(q)) {
+        return true;
+      }
+      final emails = (h['memberEmails'] as List<dynamic>? ?? [])
+          .map((e) => e.toString().toLowerCase());
+      if (emails.any((e) => e.contains(q))) return true;
+      final accounts = (h['accounts'] as List<dynamic>? ?? []).whereType<Map>();
+      if (accounts.any(
+        (a) =>
+            (a['fullName'] ?? '').toString().toLowerCase().contains(q) ||
+            (a['email'] ?? '').toString().toLowerCase().contains(q),
+      )) {
+        return true;
+      }
+      final fam = (h['familyMembers'] as List<dynamic>? ?? []).whereType<Map>();
+      return fam.any(
+        (m) => (m['name'] ?? '').toString().toLowerCase().contains(q),
+      );
     }).toList();
 
     households.sort((a, b) {
@@ -2464,7 +2819,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
             TextField(
               controller: _householdSearchCtrl,
               decoration: InputDecoration(
-                hintText: 'Search household name or family invite code...',
+                hintText: 'Search household, resident name, email, address, or code...',
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 suffixIcon: _householdQuery.isNotEmpty
                     ? IconButton(
@@ -2516,6 +2871,33 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 final hasSeniors = ((profile['seniors'] ?? 0) as num) > 0;
                 final hasInfants = ((profile['infants'] ?? 0) as num) > 0;
                 final hasMed = profile['hasChronicMedicalNeeds'] == true;
+                final accounts = (h['accounts'] as List<dynamic>? ?? [])
+                    .whereType<Map>()
+                    .map((e) => Map<String, dynamic>.from(e))
+                    .toList();
+                final fallbackEmails = (h['memberEmails'] as List<dynamic>? ?? [])
+                    .map((e) => e.toString().trim())
+                    .where((e) => e.isNotEmpty)
+                    .toList();
+                final homeAddress = (h['homeAddress'] ?? '').toString().trim();
+                final String userSummary;
+                if (accounts.isNotEmpty) {
+                  final first = accounts.first;
+                  final firstName = (first['fullName'] ?? '').toString().trim();
+                  final firstEmail = (first['email'] ?? '').toString().trim();
+                  final primary = firstName.isNotEmpty && firstEmail.isNotEmpty
+                      ? '$firstName ($firstEmail)'
+                      : (firstName.isNotEmpty ? firstName : firstEmail);
+                  userSummary = accounts.length > 1
+                      ? '$primary +${accounts.length - 1} more'
+                      : primary;
+                } else if (fallbackEmails.isNotEmpty) {
+                  userSummary = fallbackEmails.length > 1
+                      ? '${fallbackEmails.first} +${fallbackEmails.length - 1} more'
+                      : fallbackEmails.first;
+                } else {
+                  userSummary = '';
+                }
 
                 return Card(
                   margin: const EdgeInsets.only(bottom: 10),
@@ -2570,10 +2952,59 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                               ),
                             ],
                           ),
+                          if (userSummary.isNotEmpty) ...[
+                            const SizedBox(height: 5),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 15,
+                                  color: subtleText,
+                                ),
+                                const SizedBox(width: 5),
+                                Expanded(
+                                  child: Text(
+                                    userSummary,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: headingColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (homeAddress.isNotEmpty) ...[
+                            const SizedBox(height: 3),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.location_on_outlined,
+                                  size: 15,
+                                  color: subtleText,
+                                ),
+                                const SizedBox(width: 5),
+                                Expanded(
+                                  child: Text(
+                                    homeAddress,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: subtleText,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                           const SizedBox(height: 4),
                           Text(
                             'Code: ${h['inviteCode'] ?? '-'} • Household size: ${h['memberCount'] ?? 2} • ${h['accountCount'] ?? 1} ${(h['accountCount'] ?? 1) == 1 ? 'account' : 'accounts'} • ${h['packedCount'] ?? 0}/${h['itemCount'] ?? 0} packed',
-                            style: TextStyle(fontSize: 13, color: subtleText),
+                            style: TextStyle(fontSize: 12.5, color: subtleText),
                           ),
                           if (hasMed || hasSeniors || hasInfants) ...[
                             const SizedBox(height: 6),
@@ -3049,8 +3480,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         if (!isAck) return false;
       }
       if (q.isEmpty) return true;
-      final hay = '${c['authorName']} ${c['householdName']} ${c['note']}'
-          .toLowerCase();
+      final hay =
+          '${c['authorName']} ${c['authorEmail']} ${c['householdName']} ${c['homeAddress']} ${c['note']}'
+              .toLowerCase();
       return hay.contains(q);
     }).toList();
 
@@ -3072,7 +3504,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
             TextField(
               controller: _checkinSearchCtrl,
               decoration: InputDecoration(
-                hintText: 'Search by family, resident name, or note...',
+                hintText: 'Search by family, resident name, email, address, or note...',
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 suffixIcon: _checkinQuery.isNotEmpty
                     ? IconButton(
@@ -3179,6 +3611,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         : (isHelp ? AppTheme.dangerRed : AppTheme.warningAmber));
                 final ts = DateTime.tryParse((c['timestamp'] ?? '').toString());
                 final hasGps = c['latitude'] != null && c['longitude'] != null;
+                final authorEmail = (c['authorEmail'] ?? '').toString().trim();
+                final homeAddress = (c['homeAddress'] ?? '').toString().trim();
+                final contactPhone =
+                    (c['contactPhone'] ?? '').toString().trim();
 
                 return Card(
                   margin: const EdgeInsets.only(bottom: 10),
@@ -3258,6 +3694,23 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                       ),
                                     ],
                                   ),
+                                  if (authorEmail.isNotEmpty ||
+                                      homeAddress.isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      [
+                                        if (authorEmail.isNotEmpty) authorEmail,
+                                        if (homeAddress.isNotEmpty) homeAddress,
+                                      ].join(' • '),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: subtleText,
+                                      ),
+                                    ),
+                                  ],
                                   if ((c['note'] ?? '')
                                       .toString()
                                       .isNotEmpty) ...[
@@ -3299,6 +3752,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                           spacing: 8,
                           runSpacing: 8,
                           children: [
+                            if (contactPhone.isNotEmpty)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.call_rounded, size: 16),
+                                label: Text(
+                                  'Call ($contactPhone)',
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                                onPressed: () {
+                                  final emergency =
+                                      context.read<EmergencyProvider>();
+                                  ActionFeedback.callWithFeedback(
+                                    context,
+                                    emergency,
+                                    contactPhone,
+                                    (c['householdName'] ?? 'Household')
+                                        .toString(),
+                                  );
+                                },
+                              ),
                             if (hasGps)
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(

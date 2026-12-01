@@ -1138,6 +1138,7 @@ export class PostgresStore implements DataStore {
               h.updated_at,
               COALESCE(u_cnt.account_count, 0)::int AS account_count,
               COALESCE(u_cnt.member_emails, '[]'::json) AS member_emails,
+              COALESCE(u_cnt.member_accounts, '[]'::json) AS member_accounts,
               COALESCE(k.item_count, 0)::int AS item_count,
               COALESCE(k.packed_count, 0)::int AS packed_count,
               COALESCE(k.total_weight, 0)::double precision AS total_weight,
@@ -1147,7 +1148,16 @@ export class PostgresStore implements DataStore {
               SELECT
                 household_id,
                 COUNT(*)::int AS account_count,
-                json_agg(email ORDER BY created_at ASC) AS member_emails
+                json_agg(email ORDER BY created_at ASC) AS member_emails,
+                json_agg(
+                  json_build_object(
+                    'id', id,
+                    'fullName', full_name,
+                    'email', email,
+                    'createdAt', created_at
+                  )
+                  ORDER BY created_at ASC
+                ) AS member_accounts
               FROM users
               WHERE role = 'household'
               GROUP BY household_id
@@ -1199,7 +1209,12 @@ export class PostgresStore implements DataStore {
         COALESCE((
           SELECT json_agg(row_to_json(c_row))
           FROM (
-            SELECT c.*, COALESCE(h.name, 'Household') AS household_name
+            SELECT
+              c.*,
+              COALESCE(h.name, 'Household') AS household_name,
+              COALESCE(u.email, '') AS author_email,
+              COALESCE(h.plan_json->>'homeAddress', '') AS home_address,
+              COALESCE(h.plan_json->'personalContacts'->0->>'phoneNumber', '') AS contact_phone
             FROM safety_checkins c
             LEFT JOIN households h ON h.id = c.household_id
             LEFT JOIN users u ON u.id = c.user_id
@@ -1269,6 +1284,40 @@ export class PostgresStore implements DataStore {
         totalWeight > 0
           ? Number(((readyWeight / totalWeight) * 100).toFixed(1))
           : 0;
+      const rawAccounts = parseJsonArray<Record<string, unknown>>(row.member_accounts);
+      const accounts = rawAccounts
+        .map((a) => ({
+          id: String(a.id ?? ''),
+          fullName: String(a.fullName ?? 'Resident').trim() || 'Resident',
+          email: String(a.email ?? '').trim(),
+          createdAt: toIso(a.createdAt),
+        }))
+        .filter((a) => a.email.length > 0 || a.fullName.length > 0);
+      const rawMembers = Array.isArray(plan.members) ? plan.members : [];
+      const familyMembers = rawMembers
+        .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+        .slice(0, 15)
+        .map((m) => ({
+          name: String(m.name ?? '').trim().slice(0, 80),
+          roleOrAge: String(m.roleOrAge ?? '').trim().slice(0, 60),
+          bloodType: String(m.bloodType ?? 'Unknown').trim().slice(0, 16),
+          medicalConditions: String(m.medicalConditions ?? 'None').trim().slice(0, 160),
+        }))
+        .filter((m) => m.name.length > 0);
+      const rawContacts = Array.isArray(plan.personalContacts)
+        ? plan.personalContacts
+        : [];
+      const emergencyContacts = rawContacts
+        .filter((ct): ct is Record<string, unknown> => Boolean(ct && typeof ct === 'object'))
+        .slice(0, 10)
+        .map((ct) => ({
+          name: String(ct.name ?? '').trim().slice(0, 80),
+          relationship: String(ct.agencyOrRelationship ?? ct.relationship ?? '')
+            .trim()
+            .slice(0, 60),
+          phoneNumber: String(ct.phoneNumber ?? '').trim().slice(0, 40),
+        }))
+        .filter((ct) => ct.phoneNumber.length > 0);
       return {
         id: String(row.id),
         name: String(row.name ?? 'My Household'),
@@ -1280,17 +1329,24 @@ export class PostgresStore implements DataStore {
         readinessPct,
         updatedAt: toIso(row.updated_at),
         profile,
+        homeAddress: String(plan.homeAddress ?? '').trim().slice(0, 200),
         primaryMeetingPoint: String(plan.primaryMeetingPoint ?? ''),
         secondaryMeetingPoint: String(
           plan.secondaryEvacuationSite ?? plan.secondaryMeetingPoint ?? '',
         ),
         memberEmails: parseJsonArray<string>(row.member_emails).map(String),
+        accounts,
+        familyMembers,
+        emergencyContacts,
       };
     });
 
     const recentCheckins: AdminCheckinItem[] = checkinRows.map((row) => ({
       ...mapCheckinRow(row),
       householdName: String(row.household_name ?? 'Household'),
+      authorEmail: String(row.author_email ?? '').trim(),
+      homeAddress: String(row.home_address ?? '').trim().slice(0, 200),
+      contactPhone: String(row.contact_phone ?? '').trim().slice(0, 40),
     }));
 
     return {
@@ -2152,11 +2208,28 @@ export class InMemoryStore implements DataStore {
 
     const allCheckins: AdminCheckinItem[] = [];
     for (const [hhId, list] of this.checkinsByHousehold.entries()) {
-      const hhName = this.households.get(hhId)?.name ?? 'Household';
+      const hh = this.households.get(hhId);
+      const hhName = hh?.name ?? 'Household';
+      const hhPlan = hh?.plan ?? {};
+      const hhAddress = String(hhPlan.homeAddress ?? '').trim().slice(0, 200);
+      const rawContacts = Array.isArray(hhPlan.personalContacts)
+        ? hhPlan.personalContacts
+        : [];
+      const firstContact =
+        rawContacts.length > 0 && rawContacts[0] && typeof rawContacts[0] === 'object'
+          ? (rawContacts[0] as Record<string, unknown>)
+          : null;
+      const contactPhone = String(firstContact?.phoneNumber ?? '').trim().slice(0, 40);
       for (const c of list) {
         const author = c.userId ? this.users.get(c.userId) : null;
         if (author && author.role === 'admin') continue;
-        allCheckins.push({ ...c, householdName: hhName });
+        allCheckins.push({
+          ...c,
+          householdName: hhName,
+          authorEmail: author?.email ?? '',
+          homeAddress: hhAddress,
+          contactPhone,
+        });
       }
     }
     allCheckins.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
@@ -2209,6 +2282,34 @@ export class InMemoryStore implements DataStore {
           1,
           (p.adults || 0) + (p.children || 0) + (p.infants || 0) + (p.seniors || 0),
         );
+        const hhAccounts = householdUsers
+          .filter((u) => u.householdId === h.id)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        const rawMembers = Array.isArray(h.plan.members) ? h.plan.members : [];
+        const familyMembers = rawMembers
+          .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+          .slice(0, 15)
+          .map((m) => ({
+            name: String(m.name ?? '').trim().slice(0, 80),
+            roleOrAge: String(m.roleOrAge ?? '').trim().slice(0, 60),
+            bloodType: String(m.bloodType ?? 'Unknown').trim().slice(0, 16),
+            medicalConditions: String(m.medicalConditions ?? 'None').trim().slice(0, 160),
+          }))
+          .filter((m) => m.name.length > 0);
+        const rawContacts = Array.isArray(h.plan.personalContacts)
+          ? h.plan.personalContacts
+          : [];
+        const emergencyContacts = rawContacts
+          .filter((ct): ct is Record<string, unknown> => Boolean(ct && typeof ct === 'object'))
+          .slice(0, 10)
+          .map((ct) => ({
+            name: String(ct.name ?? '').trim().slice(0, 80),
+            relationship: String(ct.agencyOrRelationship ?? ct.relationship ?? '')
+              .trim()
+              .slice(0, 60),
+            phoneNumber: String(ct.phoneNumber ?? '').trim().slice(0, 40),
+          }))
+          .filter((ct) => ct.phoneNumber.length > 0);
         return {
           id: h.id,
           name: h.name,
@@ -2220,13 +2321,20 @@ export class InMemoryStore implements DataStore {
           readinessPct,
           updatedAt: h.updatedAt,
           profile: p,
+          homeAddress: String(h.plan.homeAddress ?? '').trim().slice(0, 200),
           primaryMeetingPoint: String(h.plan.primaryMeetingPoint ?? ''),
           secondaryMeetingPoint: String(
             h.plan.secondaryEvacuationSite ?? h.plan.secondaryMeetingPoint ?? '',
           ),
-          memberEmails: householdUsers
-            .filter((u) => u.householdId === h.id)
-            .map((u) => u.email),
+          memberEmails: hhAccounts.map((u) => u.email),
+          accounts: hhAccounts.map((u) => ({
+            id: u.id,
+            fullName: u.fullName,
+            email: u.email,
+            createdAt: u.createdAt,
+          })),
+          familyMembers,
+          emergencyContacts,
         };
       });
 

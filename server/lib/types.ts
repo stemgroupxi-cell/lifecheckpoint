@@ -188,6 +188,26 @@ export interface SyncBundle {
   shelters: EvacuationCenterRecord[];
 }
 
+export interface AdminHouseholdMemberAccount {
+  id: string;
+  fullName: string;
+  email: string;
+  createdAt: string;
+}
+
+export interface AdminFamilyMedicalMember {
+  name: string;
+  roleOrAge: string;
+  bloodType: string;
+  medicalConditions: string;
+}
+
+export interface AdminPersonalContact {
+  name: string;
+  relationship: string;
+  phoneNumber: string;
+}
+
 export interface AdminHouseholdSummary {
   id: string;
   name: string;
@@ -199,13 +219,20 @@ export interface AdminHouseholdSummary {
   readinessPct: number;
   updatedAt: string;
   profile: HouseholdProfileData;
+  homeAddress: string;
   primaryMeetingPoint: string;
   secondaryMeetingPoint: string;
   memberEmails?: string[];
+  accounts: AdminHouseholdMemberAccount[];
+  familyMembers: AdminFamilyMedicalMember[];
+  emergencyContacts: AdminPersonalContact[];
 }
 
 export interface AdminCheckinItem extends SafetyCheckinRecord {
   householdName: string;
+  authorEmail: string;
+  homeAddress: string;
+  contactPhone: string;
 }
 
 export interface VapidKeyPair {
