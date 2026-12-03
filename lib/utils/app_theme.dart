@@ -88,7 +88,18 @@ class AppTheme {
           side: const BorderSide(color: lightBorder),
         ),
       ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+        ),
+      ),
+      hoverColor: Colors.black.withAlpha(14),
       chipTheme: ChipThemeData(
+        elevation: 0,
+        pressElevation: 0,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         side: const BorderSide(color: lightBorder),
       ),
@@ -231,7 +242,19 @@ class AppTheme {
           side: const BorderSide(color: darkBorder),
         ),
       ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: darkCard,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: darkBorder),
+        ),
+      ),
+      hoverColor: Colors.white.withAlpha(18),
       chipTheme: ChipThemeData(
+        elevation: 0,
+        pressElevation: 0,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         side: const BorderSide(color: darkBorder),
       ),

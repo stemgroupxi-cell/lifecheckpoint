@@ -1244,6 +1244,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     if (severity != 'info' && severity != 'warning' && severity != 'critical') {
       severity = 'warning';
     }
+    String? titleError;
+    String? msgError;
 
     final saved = await showDialog<bool>(
       context: context,
@@ -1289,8 +1291,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   const SizedBox(height: 10),
                   TextField(
                     controller: titleCtrl,
-                    decoration: const InputDecoration(
+                    onChanged: (_) {
+                      if (titleError != null) {
+                        setDialogState(() => titleError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
                       labelText: 'Advisory Title *',
+                      errorText: titleError,
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -1304,8 +1312,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   TextField(
                     controller: msgCtrl,
                     maxLines: 3,
-                    decoration: const InputDecoration(
+                    onChanged: (_) {
+                      if (msgError != null) {
+                        setDialogState(() => msgError = null);
+                      }
+                    },
+                    decoration: InputDecoration(
                       labelText: 'Official Message *',
+                      errorText: msgError,
                     ),
                   ),
                 ],
@@ -1319,8 +1333,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
             ),
             FilledButton(
               onPressed: () {
-                if (titleCtrl.text.trim().isEmpty ||
-                    msgCtrl.text.trim().isEmpty) {
+                final tEmpty = titleCtrl.text.trim().isEmpty;
+                final mEmpty = msgCtrl.text.trim().isEmpty;
+                if (tEmpty || mEmpty) {
+                  setDialogState(() {
+                    titleError = tEmpty ? 'Please enter an advisory title.' : null;
+                    msgError = mEmpty ? 'Please enter the official message.' : null;
+                  });
                   return;
                 }
                 Navigator.pop(ctx, true);
@@ -1505,73 +1524,107 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     final cap = ((shelter['capacityPeople'] ?? 0) as num).toInt();
     final curOcc = ((shelter['currentOccupancy'] ?? 0) as num).toInt();
     final occCtrl = TextEditingController(text: '$curOcc');
+    String? occError;
 
     final nextVal = await showDialog<int>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Set Exact Shelter Occupancy'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${shelter['name']} (Capacity: $cap people)',
-              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: occCtrl,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Current Evacuees Count',
-                hintText: 'e.g., 145',
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Set Exact Shelter Occupancy'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${shelter['name']} (Capacity: $cap people)',
+                style:
+                    const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
               ),
-              onSubmitted: (_) {
-                final parsed = int.tryParse(occCtrl.text.trim());
-                if (parsed != null) Navigator.pop(ctx, parsed.clamp(0, 100000));
-              },
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                ActionChip(
-                  visualDensity: VisualDensity.compact,
-                  label: const Text('Empty (0)'),
-                  onPressed: () => occCtrl.text = '0',
+              const SizedBox(height: 12),
+              TextField(
+                controller: occCtrl,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                onChanged: (_) {
+                  if (occError != null) {
+                    setDialogState(() => occError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'Current Evacuees Count',
+                  hintText: 'e.g., 145',
+                  errorText: occError,
                 ),
-                if (cap > 0)
+                onSubmitted: (_) {
+                  final parsed = int.tryParse(occCtrl.text.trim());
+                  if (parsed == null || parsed < 0) {
+                    setDialogState(
+                      () => occError = 'Enter a valid whole number (0 or more).',
+                    );
+                    return;
+                  }
+                  Navigator.pop(ctx, parsed.clamp(0, 100000));
+                },
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
                   ActionChip(
                     visualDensity: VisualDensity.compact,
-                    label: Text('50% (${(cap * 0.5).round()})'),
-                    onPressed: () => occCtrl.text = '${(cap * 0.5).round()}',
+                    label: const Text('Empty (0)'),
+                    onPressed: () {
+                      occCtrl.text = '0';
+                      if (occError != null) setDialogState(() => occError = null);
+                    },
                   ),
-                if (cap > 0)
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text('Full ($cap)'),
-                    onPressed: () => occCtrl.text = '$cap',
-                  ),
-              ],
+                  if (cap > 0)
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text('50% (${(cap * 0.5).round()})'),
+                      onPressed: () {
+                        occCtrl.text = '${(cap * 0.5).round()}';
+                        if (occError != null) {
+                          setDialogState(() => occError = null);
+                        }
+                      },
+                    ),
+                  if (cap > 0)
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text('Full ($cap)'),
+                      onPressed: () {
+                        occCtrl.text = '$cap';
+                        if (occError != null) {
+                          setDialogState(() => occError = null);
+                        }
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final parsed = int.tryParse(occCtrl.text.trim());
+                if (parsed == null || parsed < 0) {
+                  setDialogState(
+                    () => occError = 'Enter a valid whole number (0 or more).',
+                  );
+                  return;
+                }
+                Navigator.pop(ctx, parsed.clamp(0, 100000));
+              },
+              child: const Text('Update Count'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final parsed = int.tryParse(occCtrl.text.trim());
-              if (parsed == null) return;
-              Navigator.pop(ctx, parsed.clamp(0, 100000));
-            },
-            child: const Text('Update Count'),
-          ),
-        ],
       ),
     );
 
@@ -1875,12 +1928,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
 
+    String? copiedEmail;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: ConstrainedBox(
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: ConstrainedBox(
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(ctx).height * 0.88,
           ),
@@ -2040,21 +2095,65 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                               ),
                             ),
                             if (accEmail.isNotEmpty)
-                              IconButton(
-                                visualDensity: VisualDensity.compact,
-                                tooltip: 'Copy email',
-                                icon: Icon(
-                                  Icons.copy_rounded,
-                                  size: 16,
-                                  color: subtleText,
-                                ),
-                                onPressed: () {
-                                  Clipboard.setData(
-                                    ClipboardData(text: accEmail),
-                                  );
-                                  _showSnack('Copied $accEmail');
-                                },
-                              ),
+                              copiedEmail == accEmail
+                                  ? Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.safeGreen
+                                            .withAlpha(isDark ? 45 : 22),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.check_rounded,
+                                            size: 14,
+                                            color: AppTheme.safeGreen,
+                                          ),
+                                          SizedBox(width: 3),
+                                          Text(
+                                            'Copied',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppTheme.safeGreen,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  : IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: 'Copy email',
+                                      icon: Icon(
+                                        Icons.copy_rounded,
+                                        size: 16,
+                                        color: subtleText,
+                                      ),
+                                      onPressed: () {
+                                        Clipboard.setData(
+                                          ClipboardData(text: accEmail),
+                                        );
+                                        setSheetState(
+                                          () => copiedEmail = accEmail,
+                                        );
+                                        Future.delayed(
+                                          const Duration(seconds: 2),
+                                          () {
+                                            if (ctx.mounted &&
+                                                copiedEmail == accEmail) {
+                                              setSheetState(
+                                                () => copiedEmail = null,
+                                              );
+                                            }
+                                          },
+                                        );
+                                      },
+                                    ),
                           ],
                         ),
                       );
@@ -2389,6 +2488,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           ),
         ),
         ),
+      ),
       ),
     );
   }
@@ -4162,7 +4262,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     Text(
                       pendingHelpCount > 0
                           ? '$pendingHelpCount pending SOS alert${pendingHelpCount == 1 ? '' : 's'} needing DRRM dispatch'
-                          : 'All incoming check-ins reviewed • Live 30s sync',
+                          : 'All incoming check-ins reviewed • ${_autoRefreshEnabled ? 'Live 30s sync' : 'Manual refresh'}',
                       style: TextStyle(
                         fontSize: 12.5,
                         color: pendingHelpCount > 0
@@ -4875,6 +4975,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                           urlTemplate:
                               'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                           userAgentPackageName: 'com.lifecheckpoint.app',
+                          tileBuilder: (context, tileWidget, tile) =>
+                              ColorFiltered(
+                            colorFilter: isDark
+                                ? _adminDarkMapFilter
+                                : _adminLightMapFilter,
+                            child: tileWidget,
+                          ),
                         ),
                         MarkerLayer(markers: markers),
                       ],
@@ -5157,6 +5264,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       ),
     );
   }
+
+  static const ColorFilter _adminLightMapFilter = ColorFilter.matrix(<double>[
+    0.6693, 0.3004, 0.0303, 0, 12,
+    0.0893, 0.8804, 0.0303, 0, 12,
+    0.0893, 0.3004, 0.6103, 0, 14,
+    0,      0,      0,      1,  0,
+  ]);
+
+  static const ColorFilter _adminDarkMapFilter = ColorFilter.matrix(<double>[
+    -0.381, -0.363, -0.036, 0, 225,
+    -0.108, -0.636, -0.036, 0, 234,
+    -0.108, -0.363, -0.310, 0, 249,
+     0,      0,      0,     1,   0,
+  ]);
 
   Widget _triageLegendItem(Color color, String label, Color textColor) {
     return Row(
@@ -5856,21 +5977,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     }
   }
 
-  Color _auditActionColor(String action) {
+  Color _auditActionColor(String action, {bool isDark = false}) {
     final up = action.toUpperCase();
     if (up.contains('DELETE') || up.contains('FAILED')) {
-      return AppTheme.dangerRed;
+      return isDark ? Colors.red.shade300 : AppTheme.dangerRed;
     }
     if (up.contains('PUBLISH') || up.contains('CREATE')) {
-      return AppTheme.safeGreen;
+      return isDark ? const Color(0xFF34D399) : AppTheme.safeGreen;
     }
     if (up.contains('FLOOD') || up.contains('REOPEN')) {
-      return AppTheme.warningAmber;
+      return isDark ? Colors.amber.shade300 : AppTheme.warningAmber;
     }
     if (up.contains('EXPORT')) {
-      return Colors.teal.shade700;
+      return isDark ? Colors.tealAccent.shade200 : Colors.teal.shade700;
     }
-    return AppTheme.primaryAccent;
+    return isDark ? Colors.lightBlue.shade300 : AppTheme.primaryAccent;
   }
 
   Widget _buildAuditLogTab(bool isDark, Color headingColor, Color subtleText) {
@@ -6014,7 +6135,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
             else
               ...logs.map((entry) {
                 final action = (entry['action'] ?? 'ACTION').toString();
-                final color = _auditActionColor(action);
+                final color = _auditActionColor(action, isDark: isDark);
                 final actor = (entry['actorName'] ?? 'DRRM Admin').toString();
                 final email = (entry['actorEmail'] ?? '').toString();
                 final summary = (entry['summary'] ?? '').toString();
