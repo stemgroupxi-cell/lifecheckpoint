@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../data/evacuation_centers_data.dart';
 import '../models/evacuation_center.dart';
 import '../providers/emergency_provider.dart';
+import '../providers/monitoring_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/action_feedback.dart';
 import '../utils/app_theme.dart';
@@ -42,6 +43,7 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
   int _mapDownloadDone = 0;
   int _mapDownloadTotal = 0;
   int _cachedTileCount = 0;
+  bool _showFloodDetails = false;
 
   @override
   void initState() {
@@ -275,9 +277,12 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
   @override
   Widget build(BuildContext context) {
     final emergency = context.watch<EmergencyProvider>();
+    final monitoring = context.watch<MonitoringProvider>();
     final settings = context.watch<SettingsProvider>();
     final isDark = settings.isDarkMode;
     final isFil = settings.isFilipino;
+    final floodedCorridors =
+        monitoring.floodCorridors.where((c) => c.isFlooded).toList();
 
     final centers = emergency.filteredEvacuationCenters;
     final cities = emergency.availableCities;
@@ -307,23 +312,27 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                   )
                 : const Icon(Icons.refresh_rounded),
             tooltip: isFil
-                ? 'I-update ang Status ng mga Shelter'
-                : 'Refresh Live Shelter Status',
+                ? 'I-update ang Status ng mga Shelter at Baha'
+                : 'Refresh Live Shelter & Flood Status',
             onPressed: emergency.isRefreshingShelters
                 ? null
                 : () async {
-                    final ok = await emergency.refreshPublicShelters();
+                    final results = await Future.wait<dynamic>([
+                      emergency.refreshPublicShelters(),
+                      monitoring.refreshFloodCorridors(),
+                    ]);
+                    final ok = results[0] == true;
                     if (!context.mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
                           ok
                               ? (isFil
-                                  ? 'Na-update ang live status at occupancy ng mga shelter.'
-                                  : 'Live Manila shelter status & occupancy updated.')
+                                  ? 'Na-update ang live status ng mga shelter at ulat sa baha.'
+                                  : 'Live Manila shelter & flood corridor status updated.')
                               : (isFil
                                   ? 'Offline mode — ipinapakita ang naka-save na impormasyon.'
-                                  : 'Showing locally saved shelter directory.'),
+                                  : 'Showing locally saved shelter & flood directory.'),
                         ),
                       ),
                     );
@@ -711,6 +720,16 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                     subtleText,
                     isSplit,
                   ),
+                  if (floodedCorridors.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    _buildFloodCorridorWarningStrip(
+                      floodedCorridors,
+                      isDark,
+                      isFil,
+                      headingColor,
+                      subtleText,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1918,6 +1937,243 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                   nearest.name,
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFloodCorridorWarningStrip(
+    List<FloodCorridor> floodedCorridors,
+    bool isDark,
+    bool isFil,
+    Color headingColor,
+    Color subtleText,
+  ) {
+    final hasImpassable =
+        floodedCorridors.any((c) => c.status == 'impassable');
+    final hasKneeDeep = floodedCorridors.any((c) => c.status == 'knee_deep');
+    final Color accent = hasImpassable
+        ? AppTheme.dangerRed
+        : (hasKneeDeep ? Colors.deepOrange.shade700 : AppTheme.warningAmber);
+
+    Color statusColorFor(String status) {
+      switch (status) {
+        case 'impassable':
+          return AppTheme.dangerRed;
+        case 'knee_deep':
+          return Colors.deepOrange.shade700;
+        case 'gutter_deep':
+          return AppTheme.warningAmber;
+        default:
+          return AppTheme.safeGreen;
+      }
+    }
+
+    final count = floodedCorridors.length;
+    final headline = isFil
+        ? 'Iwasan ang $count bahang kalsada sa Maynila'
+        : 'Avoid $count Flooded Manila ${count == 1 ? 'Corridor' : 'Corridors'}';
+    final summary = floodedCorridors
+        .map((c) => '${c.corridor} (${c.localizedStatusLabel(isFil)})')
+        .join(' • ');
+
+    return Material(
+      color: accent.withAlpha(isDark ? 40 : 18),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => setState(() => _showFloodDetails = !_showFloodDetails),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: accent.withAlpha(isDark ? 125 : 85),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: accent,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          hasImpassable
+                              ? Icons.block_rounded
+                              : Icons.water_rounded,
+                          size: 12,
+                          color: Colors.white,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          isFil ? 'BAHA' : 'FLOOD ALERT',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      headline,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: headingColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    _showFloodDetails
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    size: 20,
+                    color: isDark ? Colors.white70 : accent,
+                  ),
+                ],
+              ),
+              if (!_showFloodDetails) ...[
+                const SizedBox(height: 4),
+                Text(
+                  summary,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: subtleText,
+                  ),
+                ),
+              ],
+              if (_showFloodDetails) ...[
+                const SizedBox(height: 8),
+                Divider(
+                  height: 1,
+                  color: accent.withAlpha(isDark ? 70 : 45),
+                ),
+                const SizedBox(height: 8),
+                ...floodedCorridors.map((c) {
+                  final rowColor = statusColorFor(c.status);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 5),
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: rowColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    c.corridor,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: headingColor,
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: rowColor,
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    child: Text(
+                                      c.localizedStatusLabel(isFil),
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (c.district.isNotEmpty ||
+                                  c.nearestShelter.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  [
+                                    if (c.district.isNotEmpty) c.district,
+                                    if (c.nearestShelter.isNotEmpty)
+                                      '${isFil ? 'Malapit na shelter' : 'Nearest shelter'}: ${c.nearestShelter}',
+                                  ].join(' • '),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: subtleText,
+                                  ),
+                                ),
+                              ],
+                              if (c.notes.trim().isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  c.notes.trim(),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontStyle: FontStyle.italic,
+                                    color: subtleText,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+                Text(
+                  isFil
+                      ? 'Tip: Maghanap ng alternatibong ruta papuntang shelter sa pamamagitan ng mapa sa ibaba.'
+                      : 'Tip: Pick an alternate dry route to your chosen shelter before evacuating.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.amber.shade200 : accent,
+                  ),
+                ),
+              ],
             ],
           ),
         ),

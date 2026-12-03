@@ -1476,74 +1476,177 @@ class HomeDashboardScreen extends StatelessWidget {
     AuthProvider auth,
     bool isFil,
   ) {
+    final presets = isFil
+        ? const [
+            (
+              label: 'Baha — 2nd Floor',
+              text:
+                  'Tumataas ang baha — nasa 2nd floor / bubong kami. Kailangan ng rescue.',
+            ),
+            (
+              label: 'Medikal / Ambulansya',
+              text:
+                  'Medikal na emergency (senior / bata / sugatan) — kailangan ng ambulansya.',
+            ),
+            (
+              label: 'Na-trap / Kailangan ng Bangka',
+              text:
+                  'Na-trap sa baha o debris — kailangan ng bangka o Manila DRRMO rescue team.',
+            ),
+            (
+              label: 'Kulang Tubig / Pagkain',
+              text:
+                  'Paubos na ang inuming tubig, pagkain, o gamot — kailangan ng relief supplies.',
+            ),
+            (
+              label: 'Low Battery (<15%)',
+              text:
+                  'Mababa na ang baterya (<15%) — baka ma-offline maya-maya. Pakitingnan ang GPS namin.',
+            ),
+          ]
+        : const [
+            (
+              label: 'Flooded — 2nd Floor',
+              text:
+                  'Floodwater rising — stranded on 2nd floor / rooftop. Need rescue.',
+            ),
+            (
+              label: 'Medical Emergency',
+              text:
+                  'Medical emergency (senior / child / injury) — need urgent ambulance.',
+            ),
+            (
+              label: 'Trapped / Need Boat',
+              text:
+                  'Trapped by flood or debris — need Manila DRRMO boat / rescue team.',
+            ),
+            (
+              label: 'Need Water / Meds',
+              text:
+                  'Running low on drinking water, food, or medicine — need relief supplies.',
+            ),
+            (
+              label: 'Low Battery (<15%)',
+              text:
+                  'Phone battery below 15% — may go offline soon. Please check our GPS.',
+            ),
+          ];
     final noteCtrl = TextEditingController(
       text: isFil
           ? 'Nangangailangan ng tulong o suplay sa aming lokasyon.'
           : 'Need urgent assistance or supplies at our current location.',
     );
+    int? selectedPreset;
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          isFil ? 'Magpadala ng Need Help Alert?' : 'Send Need Help Alert?',
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              isFil
-                  ? 'Ipapaalam nito sa iyong pamilya at sa DRRM Portal ang iyong lokasyon at mensahe.'
-                  : 'This notifies your synced family and the DRRM Admin Portal with your GPS location.',
-              style: const TextStyle(fontSize: 13.5),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(
+            isFil ? 'Magpadala ng Need Help Alert?' : 'Send Need Help Alert?',
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isFil
+                      ? 'Ipapaalam nito sa iyong pamilya at sa DRRM Portal ang iyong lokasyon at mensahe.'
+                      : 'This notifies your synced family and the DRRM Admin Portal with your GPS location.',
+                  style: const TextStyle(fontSize: 13.5),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  isFil ? '1-Tap Sitwasyon:' : '1-Tap Quick Situation:',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.dangerRed,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: List.generate(presets.length, (i) {
+                    final isSel = selectedPreset == i;
+                    return ChoiceChip(
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      selected: isSel,
+                      selectedColor: AppTheme.dangerRed,
+                      label: Text(
+                        presets[i].label,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight:
+                              isSel ? FontWeight.w700 : FontWeight.w500,
+                          color: isSel ? Colors.white : null,
+                        ),
+                      ),
+                      onSelected: (_) {
+                        setDialogState(() {
+                          selectedPreset = i;
+                          noteCtrl.text = presets[i].text;
+                        });
+                      },
+                    );
+                  }),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: noteCtrl,
+                  maxLines: 2,
+                  onChanged: (_) {
+                    if (selectedPreset != null) {
+                      setDialogState(() => selectedPreset = null);
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: isFil ? 'Detalye / Mensahe' : 'Situation Note',
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: noteCtrl,
-              maxLines: 2,
-              decoration: InputDecoration(
-                labelText: isFil ? 'Detalye / Mensahe' : 'Situation Note',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(isFil ? 'Kanselahin' : 'Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.dangerRed,
+                foregroundColor: Colors.white,
               ),
+              onPressed: () async {
+                final msg = noteCtrl.text.trim();
+                Navigator.pop(ctx);
+                await monitoring.addSafetyCheckIn(
+                  'NEED ASSISTANCE',
+                  msg,
+                  latitude: emergency.userLat,
+                  longitude: emergency.userLng,
+                  authorName: auth.fullName ?? 'Family Member',
+                );
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      backgroundColor: AppTheme.dangerRed,
+                      content: Text(
+                        isFil
+                            ? 'Naipadala ang Need Help alert!'
+                            : 'Need Help alert logged with GPS!',
+                      ),
+                    ),
+                  );
+                }
+              },
+              child: Text(isFil ? 'Ipadala Ngayon' : 'Send Alert'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(isFil ? 'Kanselahin' : 'Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: AppTheme.dangerRed,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () async {
-              final msg = noteCtrl.text.trim();
-              Navigator.pop(ctx);
-              await monitoring.addSafetyCheckIn(
-                'NEED ASSISTANCE',
-                msg,
-                latitude: emergency.userLat,
-                longitude: emergency.userLng,
-                authorName: auth.fullName ?? 'Family Member',
-              );
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    backgroundColor: AppTheme.dangerRed,
-                    content: Text(
-                      isFil
-                          ? 'Naipadala ang Need Help alert!'
-                          : 'Need Help alert logged with GPS!',
-                    ),
-                  ),
-                );
-              }
-            },
-            child: Text(isFil ? 'Ipadala Ngayon' : 'Send Alert'),
-          ),
-        ],
       ),
     ).then((_) {
       Future.delayed(const Duration(milliseconds: 350), noteCtrl.dispose);

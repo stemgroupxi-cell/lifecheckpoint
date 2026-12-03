@@ -1293,6 +1293,7 @@ class EmergencyMonitoringScreen extends StatelessWidget {
     String initialStatus = 'SAFE',
   }) {
     String selectedStatus = initialStatus;
+    int? selectedPreset;
     final noteCtrl = TextEditingController(
       text: initialStatus == 'SAFE'
           ? (isFil
@@ -1303,73 +1304,256 @@ class EmergencyMonitoringScreen extends StatelessWidget {
               : 'Need assistance or supplies at our current location.'),
     );
 
+    List<({String label, String text})> presetsFor(String status) {
+      if (status == 'NEED ASSISTANCE') {
+        return isFil
+            ? const [
+                (
+                  label: 'Baha — 2nd Floor',
+                  text:
+                      'Tumataas ang baha — nasa 2nd floor / bubong kami. Kailangan ng rescue.',
+                ),
+                (
+                  label: 'Medikal / Ambulansya',
+                  text:
+                      'Medikal na emergency (senior / bata / sugatan) — kailangan ng ambulansya.',
+                ),
+                (
+                  label: 'Na-trap / Bangka',
+                  text:
+                      'Na-trap sa baha o debris — kailangan ng bangka o Manila DRRMO rescue team.',
+                ),
+                (
+                  label: 'Kulang Tubig / Gamot',
+                  text:
+                      'Paubos na ang inuming tubig, pagkain, o gamot — kailangan ng relief supplies.',
+                ),
+                (
+                  label: 'Low Battery (<15%)',
+                  text:
+                      'Mababa na ang baterya (<15%) — baka ma-offline maya-maya. Pakitingnan ang GPS namin.',
+                ),
+              ]
+            : const [
+                (
+                  label: 'Flooded — 2nd Floor',
+                  text:
+                      'Floodwater rising — stranded on 2nd floor / rooftop. Need rescue.',
+                ),
+                (
+                  label: 'Medical Emergency',
+                  text:
+                      'Medical emergency (senior / child / injury) — need urgent ambulance.',
+                ),
+                (
+                  label: 'Trapped / Need Boat',
+                  text:
+                      'Trapped by flood or debris — need Manila DRRMO boat / rescue team.',
+                ),
+                (
+                  label: 'Need Water / Meds',
+                  text:
+                      'Running low on drinking water, food, or medicine — need relief supplies.',
+                ),
+                (
+                  label: 'Low Battery (<15%)',
+                  text:
+                      'Phone battery below 15% — may go offline soon. Please check our GPS.',
+                ),
+              ];
+      }
+      if (status == 'EVACUATING') {
+        return isFil
+            ? const [
+                (
+                  label: 'Papunta sa Shelter',
+                  text: 'Lumilikas na kami papunta sa pinakamalapit na Manila shelter.',
+                ),
+                (
+                  label: 'Nasa Shelter Na',
+                  text: 'Ligtas kaming nakarating sa evacuation shelter.',
+                ),
+                (
+                  label: 'Naglalakad — May Baha',
+                  text: 'Naglalakad papuntang shelter; may baha sa ilang kalsada.',
+                ),
+              ]
+            : const [
+                (
+                  label: 'Heading to Shelter',
+                  text: 'Evacuating now toward the nearest City of Manila shelter.',
+                ),
+                (
+                  label: 'Arrived at Shelter',
+                  text: 'Safely arrived at the evacuation shelter with our Go-Bag.',
+                ),
+                (
+                  label: 'On Foot — Flooded Road',
+                  text: 'Evacuating on foot; encountering flooded streets along the way.',
+                ),
+              ];
+      }
+      return isFil
+          ? const [
+              (
+                label: 'Ligtas sa Bahay',
+                text: 'Ligtas ang lahat ng miyembro ng pamilya sa bahay.',
+              ),
+              (
+                label: 'Ligtas sa Shelter',
+                text: 'Ligtas kami sa evacuation center at kumpleto ang pamilya.',
+              ),
+              (
+                label: 'Brownout — Ligtas',
+                text: 'Walang kuryente dito pero ligtas at handa ang aming pamilya.',
+              ),
+            ]
+          : const [
+              (
+                label: 'Safe at Home',
+                text: 'Everyone in the household is safe at home.',
+              ),
+              (
+                label: 'Safe at Shelter',
+                text: 'Everyone in our family is safe and accounted for at the shelter.',
+              ),
+              (
+                label: 'Power Out — Safe',
+                text: 'Power is out in our area, but our family is safe and prepared.',
+              ),
+            ];
+    }
+
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: Text(
-            isFil ? 'Check-In ng Pamilya' : 'Family Safety Check-In',
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: selectedStatus,
-                decoration: InputDecoration(
-                  labelText: isFil ? 'Kalagayan' : 'Status',
-                ),
-                items: [
-                  DropdownMenuItem(
-                    value: 'SAFE',
-                    child: Text(isFil ? 'Ligtas Kami' : "I'm Safe"),
+        builder: (context, setState) {
+          final presets = presetsFor(selectedStatus);
+          final accentColor = selectedStatus == 'NEED ASSISTANCE'
+              ? AppTheme.dangerRed
+              : (selectedStatus == 'EVACUATING'
+                  ? AppTheme.warningAmber
+                  : AppTheme.safeGreen);
+          return AlertDialog(
+            title: Text(
+              isFil ? 'Check-In ng Pamilya' : 'Family Safety Check-In',
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedStatus,
+                    decoration: InputDecoration(
+                      labelText: isFil ? 'Kalagayan' : 'Status',
+                    ),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'SAFE',
+                        child: Text(isFil ? 'Ligtas Kami' : "I'm Safe"),
+                      ),
+                      DropdownMenuItem(
+                        value: 'EVACUATING',
+                        child: Text(
+                          isFil ? 'Lumilikas na sa Shelter' : 'Moving to Shelter',
+                        ),
+                      ),
+                      DropdownMenuItem(
+                        value: 'NEED ASSISTANCE',
+                        child: Text(
+                          isFil ? 'Kailangan ng Tulong' : 'Need Help / Supplies',
+                        ),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        setState(() {
+                          selectedStatus = v;
+                          selectedPreset = null;
+                        });
+                      }
+                    },
                   ),
-                  DropdownMenuItem(
-                    value: 'EVACUATING',
-                    child: Text(
-                      isFil ? 'Lumilikas na sa Shelter' : 'Moving to Shelter',
+                  const SizedBox(height: 10),
+                  Text(
+                    isFil ? '1-Tap Sitwasyon:' : '1-Tap Quick Presets:',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: accentColor,
                     ),
                   ),
-                  DropdownMenuItem(
-                    value: 'NEED ASSISTANCE',
-                    child: Text(
-                      isFil ? 'Kailangan ng Tulong' : 'Need Help / Supplies',
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: List.generate(presets.length, (i) {
+                      final isSel = selectedPreset == i;
+                      return ChoiceChip(
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        selected: isSel,
+                        selectedColor: accentColor,
+                        label: Text(
+                          presets[i].label,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight:
+                                isSel ? FontWeight.w700 : FontWeight.w500,
+                            color: isSel ? Colors.white : null,
+                          ),
+                        ),
+                        onSelected: (_) {
+                          setState(() {
+                            selectedPreset = i;
+                            noteCtrl.text = presets[i].text;
+                          });
+                        },
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteCtrl,
+                    maxLines: 2,
+                    onChanged: (_) {
+                      if (selectedPreset != null) {
+                        setState(() => selectedPreset = null);
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: isFil ? 'Mensahe (Opsyonal)' : 'Note (Optional)',
                     ),
                   ),
                 ],
-                onChanged: (v) {
-                  if (v != null) setState(() => selectedStatus = v);
-                },
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: noteCtrl,
-                maxLines: 2,
-                decoration: InputDecoration(
-                  labelText: isFil ? 'Mensahe (Opsyonal)' : 'Note (Optional)',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(isFil ? 'Kanselahin' : 'Cancel'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: accentColor,
+                  foregroundColor: Colors.white,
                 ),
+                onPressed: () {
+                  mon.addSafetyCheckIn(
+                    selectedStatus,
+                    noteCtrl.text.trim(),
+                    latitude: emergency.userLat,
+                    longitude: emergency.userLng,
+                    authorName: auth.fullName ?? 'Family Member',
+                  );
+                  Navigator.pop(ctx);
+                },
+                child: Text(isFil ? 'I-save' : 'Save Check-In'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(isFil ? 'Kanselahin' : 'Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                mon.addSafetyCheckIn(
-                  selectedStatus,
-                  noteCtrl.text.trim(),
-                  latitude: emergency.userLat,
-                  longitude: emergency.userLng,
-                  authorName: auth.fullName ?? 'Family Member',
-                );
-                Navigator.pop(ctx);
-              },
-              child: Text(isFil ? 'I-save' : 'Save Check-In'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     ).then((_) {
       Future.delayed(const Duration(milliseconds: 400), noteCtrl.dispose);
