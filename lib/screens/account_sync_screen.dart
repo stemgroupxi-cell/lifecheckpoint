@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/evacuation_center.dart';
 import '../providers/auth_provider.dart';
 import '../providers/emergency_provider.dart';
 import '../providers/kit_provider.dart';
@@ -11,6 +13,8 @@ import '../providers/monitoring_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/app_theme.dart';
 import '../utils/csv_download.dart';
+import '../utils/location_service.dart';
+import '../utils/manila_route_service.dart';
 import '../utils/pwa_bridge.dart';
 import '../widgets/privacy_notice_dialog.dart';
 import '../widgets/responsive_container.dart';
@@ -33,6 +37,13 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
   bool _leavingHousehold = false;
   String? _loadedMembersHouseholdId;
   List<Map<String, dynamic>> _members = [];
+  bool _pwaCacheActive = false;
+  String _pwaCacheVersion = '';
+  int _pwaCachedAssets = 0;
+  int _cachedMapTiles = 0;
+  bool _isDownloadingOfflineMap = false;
+  int _mapDownloadDone = 0;
+  int _mapDownloadTotal = 0;
 
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
@@ -44,9 +55,109 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
   @override
   void initState() {
     super.initState();
+    _refreshOfflineReadiness();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _maybeLoadHouseholdMembers();
     });
+  }
+
+  Future<void> _refreshOfflineReadiness() async {
+    final pwa = await getLivePwaCacheStatus();
+    final tiles =
+        supportsOfflineMapDownload ? await getCachedMapTileCount() : 0;
+    if (!mounted) return;
+    setState(() {
+      _pwaCacheActive = pwa.active;
+      _pwaCacheVersion = pwa.version;
+      _pwaCachedAssets = pwa.assetCount;
+      _cachedMapTiles = tiles;
+    });
+  }
+
+  Future<void> _downloadManilaOfflineBundle(bool isFil) async {
+    if (_isDownloadingOfflineMap) return;
+    if (!isDeviceOnline()) {
+      _showSnack(
+        isFil
+            ? 'Offline ka ngayon — kumonekta muna sa internet para ma-download ang mapa ng Maynila.'
+            : 'You are currently offline — reconnect once to download the Manila offline map.',
+        isError: true,
+      );
+      return;
+    }
+    final emergency = context.read<EmergencyProvider>();
+    final userPoint = LatLng(emergency.userLat, emergency.userLng);
+    final openShelters = emergency.allEvacuationCenters
+        .where(
+          (c) =>
+              c.facilityType == FacilityType.evacuationShelter && c.isOpen,
+        )
+        .toList()
+      ..sort(
+        (a, b) => LocationService.distanceInKm(
+          userPoint.latitude,
+          userPoint.longitude,
+          a.latitude,
+          a.longitude,
+        ).compareTo(
+          LocationService.distanceInKm(
+            userPoint.latitude,
+            userPoint.longitude,
+            b.latitude,
+            b.longitude,
+          ),
+        ),
+      );
+    final topShelters = openShelters.take(3).toList();
+
+    setState(() {
+      _isDownloadingOfflineMap = true;
+      _mapDownloadDone = 0;
+      _mapDownloadTotal = 53;
+    });
+    final cached = await downloadManilaOfflineMap(
+      onProgress: (done, total) {
+        if (!mounted) return;
+        setState(() {
+          _mapDownloadDone = done;
+          _mapDownloadTotal = total;
+        });
+      },
+    );
+    if (!mounted) return;
+
+    int cachedRoutes = 0;
+    for (int i = 0; i < topShelters.length; i++) {
+      if (!mounted) break;
+      final s = topShelters[i];
+      final route = await ManilaRouteService.getStreetRoute(
+        from: userPoint,
+        to: LatLng(s.latitude, s.longitude),
+      );
+      if (route != null && route.isStreetRoute) cachedRoutes++;
+      if (i + 1 < topShelters.length) {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      }
+    }
+    if (!mounted) return;
+
+    final finalCount = await getCachedMapTileCount();
+    if (!mounted) return;
+    setState(() {
+      _isDownloadingOfflineMap = false;
+      _cachedMapTiles = finalCount > cached ? finalCount : cached;
+    });
+    final ok = _cachedMapTiles >= 20;
+    _showSnack(
+      ok
+          ? (isFil
+              ? 'Handa na offline ang mapa ng Maynila ($_cachedMapTiles tiles${cachedRoutes > 0 ? ' + $cachedRoutes ruta' : ''})!'
+              : 'City of Manila offline map ready ($_cachedMapTiles tiles${cachedRoutes > 0 ? ' + $cachedRoutes street routes' : ''})!')
+          : (isFil
+              ? 'Hindi ma-download ang mapa ngayon. Suriin ang iyong internet connection.'
+              : 'Could not cache Manila map tiles right now. Check your connection.'),
+      isError: !ok,
+    );
   }
 
   Future<void> _maybeLoadHouseholdMembers({bool force = false}) async {
@@ -562,7 +673,20 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
 
             const SizedBox(height: 16),
 
-            // 3. Data Privacy & User Rights (RA 10173)
+            // 3. Offline Readiness Check (App Shell, Manila Map Cache & Sync Queue)
+            if (!auth.isAdmin) ...[
+              _buildOfflineReadinessCard(
+                auth,
+                isDark,
+                isFil,
+                headingColor,
+                subtleText,
+                accentNavy,
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            // 4. Accessibility & Data Privacy (RA 10173)
             _buildAccessibilityCard(
               settings,
               isDark,
@@ -578,6 +702,196 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
               headingColor,
               subtleText,
               accentNavy,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOfflineReadinessCard(
+    AuthProvider auth,
+    bool isDark,
+    bool isFil,
+    Color headingColor,
+    Color subtleText,
+    Color accentNavy,
+  ) {
+    final mapReady = _cachedMapTiles >= 20;
+    final hasPending = auth.pendingSyncCount > 0;
+    final allReady =
+        _pwaCacheActive && (!supportsOfflineMapDownload || mapReady) && !hasPending;
+
+    Widget checkRow({
+      required IconData icon,
+      required Color color,
+      required String title,
+      required String subtitle,
+      Widget? trailing,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Icon(icon, size: 19, color: color),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: headingColor,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: subtleText),
+                  ),
+                ],
+              ),
+            ),
+            if (trailing != null) ...[
+              const SizedBox(width: 8),
+              trailing,
+            ],
+          ],
+        ),
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(9),
+                  decoration: BoxDecoration(
+                    color: (allReady ? AppTheme.safeGreen : accentNavy)
+                        .withAlpha(isDark ? 45 : 20),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    allReady
+                        ? Icons.offline_pin_rounded
+                        : Icons.download_for_offline_outlined,
+                    size: 20,
+                    color: allReady ? AppTheme.safeGreen : accentNavy,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isFil
+                            ? 'Kahandaan sa Offline Mode'
+                            : 'Offline Readiness Check',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: headingColor,
+                        ),
+                      ),
+                      Text(
+                        isFil
+                            ? 'Ihanda ang telepono bago mawalan ng signal o kuryente'
+                            : 'Prepare your phone before power or signal goes out',
+                        style: TextStyle(fontSize: 12.5, color: subtleText),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 20),
+            checkRow(
+              icon: _pwaCacheActive
+                  ? Icons.check_circle_rounded
+                  : Icons.cloud_queue_rounded,
+              color: _pwaCacheActive ? AppTheme.safeGreen : AppTheme.warningAmber,
+              title: isFil
+                  ? 'Offline App Engine & Gabay'
+                  : 'Offline App Shell & Guides',
+              subtitle: _pwaCacheActive
+                  ? (isFil
+                      ? 'Handa offline (${_pwaCacheVersion.isNotEmpty ? '$_pwaCacheVersion • ' : ''}$_pwaCachedAssets files)'
+                      : 'Cached offline (${_pwaCacheVersion.isNotEmpty ? '$_pwaCacheVersion • ' : ''}$_pwaCachedAssets files)')
+                  : (isFil
+                      ? 'Naka-standby — gumagana ang lokal na Go-Bag, Plano at Hotlines'
+                      : 'Standby — local Go-Bag, Family Plan & Hotlines remain saved'),
+            ),
+            if (supportsOfflineMapDownload)
+              checkRow(
+                icon: mapReady
+                    ? Icons.check_circle_rounded
+                    : Icons.map_outlined,
+                color: mapReady ? AppTheme.safeGreen : AppTheme.warningAmber,
+                title: isFil
+                    ? 'Offline na Mapa ng Lungsod ng Maynila'
+                    : 'City of Manila Offline Map & Routes',
+                subtitle: _isDownloadingOfflineMap
+                    ? (isFil
+                        ? 'Dina-download ang mapa ($_mapDownloadDone/$_mapDownloadTotal)...'
+                        : 'Downloading Manila map tiles ($_mapDownloadDone/$_mapDownloadTotal)...')
+                    : (mapReady
+                        ? (isFil
+                            ? 'Handa offline ($_cachedMapTiles map tiles naka-save)'
+                            : 'Offline ready ($_cachedMapTiles map tiles cached)')
+                        : (isFil
+                            ? 'Hindi pa na-download — i-tap bago dumating ang bagyo'
+                            : 'Not cached yet — download before a storm hits')),
+                trailing: FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  onPressed: _isDownloadingOfflineMap
+                      ? null
+                      : () => _downloadManilaOfflineBundle(isFil),
+                  child: _isDownloadingOfflineMap
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(
+                          mapReady
+                              ? (isFil ? 'I-update' : 'Update')
+                              : (isFil ? 'I-download' : 'Download'),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                ),
+              ),
+            checkRow(
+              icon: hasPending
+                  ? Icons.sync_problem_rounded
+                  : Icons.check_circle_rounded,
+              color: hasPending ? AppTheme.warningAmber : AppTheme.safeGreen,
+              title: isFil ? 'Status ng Cloud Sync' : 'Offline Sync Queue',
+              subtitle: hasPending
+                  ? (isFil
+                      ? '${auth.pendingSyncCount} pagbabago ang nakapila — awtomatikong isi-sync kapag may signal'
+                      : '${auth.pendingSyncCount} update(s) queued — will auto-sync once signal returns')
+                  : (auth.isAuthenticated
+                      ? (isFil
+                          ? 'Lahat ng pagbabago ay naka-sync sa cloud'
+                          : 'All changes are synced to your family cloud')
+                      : (isFil
+                          ? 'Ligtas na naka-save sa device na ito'
+                          : 'Saved locally on this device (no account required)')),
             ),
           ],
         ),

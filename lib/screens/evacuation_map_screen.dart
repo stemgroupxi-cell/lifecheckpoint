@@ -1972,6 +1972,7 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
     }
 
     final count = floodedCorridors.length;
+    final offlineNow = !isDeviceOnline();
     final headline = isFil
         ? 'Iwasan ang $count bahang kalsada sa Maynila'
         : 'Avoid $count Flooded Manila ${count == 1 ? 'Corridor' : 'Corridors'}';
@@ -2164,9 +2165,13 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                   );
                 }),
                 Text(
-                  isFil
-                      ? 'Tip: Maghanap ng alternatibong ruta papuntang shelter sa pamamagitan ng mapa sa ibaba.'
-                      : 'Tip: Pick an alternate dry route to your chosen shelter before evacuating.',
+                  offlineNow
+                      ? (isFil
+                          ? 'Offline • Naka-save na ulat sa baha — suriin muna ang kalsada bago tumawid.'
+                          : 'Offline • Showing last saved flood status — verify road conditions before crossing.')
+                      : (isFil
+                          ? 'Tip: Maghanap ng alternatibong ruta papuntang shelter sa pamamagitan ng mapa sa ibaba.'
+                          : 'Tip: Pick an alternate dry route to your chosen shelter before evacuating.'),
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,

@@ -84,7 +84,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         final auth = context.read<AuthProvider>();
         final monitoring = context.read<MonitoringProvider>();
         final emergency = context.read<EmergencyProvider>();
-        if (auth.isAuthenticated || auth.pendingSyncCount > 0) {
+        final isFil = context.read<SettingsProvider>().isFilipino;
+        final pending = auth.pendingSyncCount;
+        if (auth.isAuthenticated || pending > 0) {
           auth.syncNow(pushLocalKitFirst: false);
         }
         monitoring.refreshLiveFeeds(
@@ -93,9 +95,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         );
         emergency.refreshPublicShelters();
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             backgroundColor: AppTheme.safeGreen,
-            content: Text('Back online — syncing your updates!'),
+            content: Text(
+              pending > 0
+                  ? (isFil
+                      ? 'May signal na — sini-sync ang $pending naka-save na update!'
+                      : 'Back online — syncing $pending saved update${pending == 1 ? '' : 's'}!')
+                  : (isFil
+                      ? 'May signal na — ina-update ang mga live na alerto sa Maynila!'
+                      : 'Back online — refreshing live Manila alerts!'),
+            ),
           ),
         );
       }
@@ -258,7 +268,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     // never double-subtract viewInsets.bottom (mobile keyboard height).
     final bodyContent = Column(
       children: [
-        if (showOfflineBanner) _OfflineModeBanner(isFil: settings.isFilipino),
+        if (showOfflineBanner)
+          _OfflineModeBanner(
+            isFil: settings.isFilipino,
+            pendingCount: auth.pendingSyncCount,
+          ),
         Expanded(
           child: Builder(
             builder: (innerContext) {
@@ -831,8 +845,12 @@ class _DesktopSidebar extends StatelessWidget {
 
 class _OfflineModeBanner extends StatelessWidget {
   final bool isFil;
+  final int pendingCount;
 
-  const _OfflineModeBanner({required this.isFil});
+  const _OfflineModeBanner({
+    required this.isFil,
+    this.pendingCount = 0,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -863,6 +881,27 @@ class _OfflineModeBanner extends StatelessWidget {
                   ),
                 ),
               ),
+              if (pendingCount > 0) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warningAmber,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    isFil ? '$pendingCount nakapila' : '$pendingCount pending',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

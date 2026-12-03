@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../data/evacuation_centers_data.dart';
 import '../providers/auth_provider.dart';
 import '../providers/emergency_provider.dart';
@@ -90,11 +92,59 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   String _auditCategory = 'ALL'; // ALL, SHELTER, SOS, ADVISORY, FLOOD, SECURITY
   String _advisorySeverity = 'warning'; // info, warning, critical
 
+  static const String _adminSnapshotKey = 'lifecheckpoint_admin_snapshot_v1';
+
   Map<String, dynamic>? _overview;
+  bool _isOnline = true;
+  bool _showingCachedSnapshot = false;
+  void Function()? _disposeConnectivity;
   bool _showDiagnostics = false;
   bool _pwaCacheActive = false;
   String _pwaCacheVersion = '';
   int _pwaCachedAssets = 0;
+
+  Future<void> _restoreCachedAdminSnapshot() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_adminSnapshotKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = json.decode(raw);
+      if (decoded is! Map) return;
+      final overviewMap = decoded['overview'];
+      if (overviewMap is! Map) return;
+      final savedAt = DateTime.tryParse((decoded['savedAt'] ?? '').toString());
+      if (!mounted || _overview != null) return;
+      setState(() {
+        _overview = Map<String, dynamic>.from(overviewMap);
+        _lastFetchedAt = savedAt;
+        _showingCachedSnapshot = true;
+        _isLoading = false;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveCachedAdminSnapshot(
+    Map<String, dynamic> overview,
+    DateTime fetchedAt,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _adminSnapshotKey,
+        json.encode({
+          'savedAt': fetchedAt.toIso8601String(),
+          'overview': overview,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _clearCachedAdminSnapshot() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_adminSnapshotKey);
+    } catch (_) {}
+  }
 
   Future<void> _refreshPwaCacheStatus() async {
     final status = await getLivePwaCacheStatus();
@@ -114,12 +164,24 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   void initState() {
     super.initState();
     _tabController = TabController(length: 6, vsync: this);
+    _isOnline = isDeviceOnline();
+    _disposeConnectivity = listenConnectivity((online) {
+      if (!mounted) return;
+      final wasOffline = !_isOnline;
+      setState(() => _isOnline = online);
+      if (online && wasOffline && _unlocked) {
+        _loadOverview(silent: true);
+        _showSnack('Back online — refreshing live DRRM portal data!');
+      }
+    });
     _refreshPwaCacheStatus();
     final auth = context.read<AuthProvider>();
     if (auth.isAdmin) {
       _unlocked = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _loadOverview();
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await _restoreCachedAdminSnapshot();
+        if (!mounted) return;
+        _loadOverview(silent: _overview != null);
         _startAutoRefresh();
       });
     }
@@ -127,6 +189,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
 
   @override
   void dispose() {
+    _disposeConnectivity?.call();
     _autoRefreshTimer?.cancel();
     _tabController.dispose();
     _codeCtrl.dispose();
@@ -231,12 +294,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           _overview = res.data;
           _unlocked = true;
           _lastFetchedAt = DateTime.now();
+          _showingCachedSnapshot = false;
           _error = null;
         } else if (!silent) {
           if (fromUnlock) _unlocked = false;
           _error = errMsg;
         }
       });
+      if (res.ok && res.data != null && auth.isAdmin) {
+        _saveCachedAdminSnapshot(res.data!, _lastFetchedAt ?? DateTime.now());
+      }
       if (!res.ok && !silent && !fromUnlock && hadOverview && mounted) {
         _showSnack(errMsg, isError: true);
       }
@@ -2786,6 +2853,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                       ),
                       onPressed: () async {
                         _autoRefreshTimer?.cancel();
+                        await _clearCachedAdminSnapshot();
                         await auth.logout();
                         if (!context.mounted) return;
                         if (!widget.isRootShell && Navigator.canPop(context)) {
@@ -2802,6 +2870,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     tooltip: 'Sign Out of Admin Account',
                     onPressed: () async {
                       _autoRefreshTimer?.cancel();
+                      await _clearCachedAdminSnapshot();
                       await auth.logout();
                       if (!context.mounted) return;
                       if (!widget.isRootShell && Navigator.canPop(context)) {
@@ -2815,11 +2884,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               tooltip: 'Lock Admin Portal',
               onPressed: () {
                 _autoRefreshTimer?.cancel();
+                _clearCachedAdminSnapshot();
                 setState(() {
                   _unlocked = false;
                   _activeAdminCode = '';
                   _codeCtrl.clear();
                   _overview = null;
+                  _showingCachedSnapshot = false;
                   _lastSeenPendingSosCount = null;
                 });
               },
@@ -3001,15 +3072,52 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     ),
                   ),
                 )
-              : TabBarView(
-                  controller: _tabController,
+              : Column(
                   children: [
-                    _buildOverviewTab(isDark, headingColor, subtleText),
-                    _buildSheltersTab(isDark, headingColor, subtleText),
-                    _buildCheckinsTab(isDark, headingColor, subtleText),
-                    _buildAdvisoriesTab(isDark, headingColor, subtleText),
-                    _buildSurveyTab(isDark, headingColor, subtleText),
-                    _buildAuditLogTab(isDark, headingColor, subtleText),
+                    if (!_isOnline || _showingCachedSnapshot)
+                      Container(
+                        width: double.infinity,
+                        color: const Color(0xFF92400E),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 7,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.cloud_off_rounded,
+                              size: 16,
+                              color: Colors.amberAccent,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                !_isOnline
+                                    ? 'Offline Snapshot (Read-Only)${_lastFetchedAt != null ? ' • Saved ${DateFormat('MMM d, h:mm a').format(_lastFetchedAt!)}' : ''} — Household contacts & shelters remain viewable; reconnect to broadcast or edit.'
+                                    : 'Showing cached DRRM snapshot while syncing live updates...',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabController,
+                        children: [
+                          _buildOverviewTab(isDark, headingColor, subtleText),
+                          _buildSheltersTab(isDark, headingColor, subtleText),
+                          _buildCheckinsTab(isDark, headingColor, subtleText),
+                          _buildAdvisoriesTab(isDark, headingColor, subtleText),
+                          _buildSurveyTab(isDark, headingColor, subtleText),
+                          _buildAuditLogTab(isDark, headingColor, subtleText),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
     );

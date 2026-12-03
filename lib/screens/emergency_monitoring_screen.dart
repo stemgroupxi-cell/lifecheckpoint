@@ -6,6 +6,7 @@ import '../providers/emergency_provider.dart';
 import '../providers/monitoring_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/app_theme.dart';
+import '../utils/pwa_bridge.dart';
 import '../widgets/advisory_banner.dart';
 import '../widgets/data_source_disclaimer.dart';
 import '../widgets/responsive_container.dart';
@@ -15,6 +16,19 @@ class EmergencyMonitoringScreen extends StatelessWidget {
   final VoidCallback? onOpenNearbyShelters;
 
   const EmergencyMonitoringScreen({super.key, this.onOpenNearbyShelters});
+
+  String _formatCachedAge(DateTime? ts, bool isFil) {
+    if (ts == null) return '';
+    final diff = DateTime.now().difference(ts);
+    if (diff.inMinutes < 1) return isFil ? 'ngayon lang' : 'just now';
+    if (diff.inMinutes < 60) {
+      return isFil ? '${diff.inMinutes} min nakalipas' : '${diff.inMinutes}m ago';
+    }
+    if (diff.inHours < 24) {
+      return isFil ? '${diff.inHours} oras nakalipas' : '${diff.inHours}h ago';
+    }
+    return DateFormat('MMM d, h:mm a').format(ts.toLocal());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,8 +48,16 @@ class EmergencyMonitoringScreen extends StatelessWidget {
         ? (isFil ? 'Iyong Lokasyon (Maynila)' : 'Your Location (Manila)')
         : (isFil ? 'Lungsod ng Maynila' : 'City of Manila');
 
-    final syncText = mon.isOfflineMode
-        ? (isFil ? 'Offline • Naka-save na datos' : 'Offline • Showing saved info')
+    final isOffline = mon.isOfflineMode || !isDeviceOnline();
+    final cachedAge = _formatCachedAge(mon.lastUpdated, isFil);
+    final syncText = isOffline
+        ? (mon.lastUpdated != null
+            ? (isFil
+                ? 'Offline • Naka-save $cachedAge'
+                : 'Offline • Saved $cachedAge')
+            : (isFil
+                ? 'Offline • Naka-save na datos'
+                : 'Offline • Showing saved info'))
         : (isFil
             ? 'Na-update ${mon.lastUpdated != null ? DateFormat('h:mm a').format(mon.lastUpdated!) : 'Ngayon'}'
             : 'Updated ${mon.lastUpdated != null ? DateFormat('h:mm a').format(mon.lastUpdated!) : 'Just now'}');
@@ -125,7 +147,7 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                               Row(
                                 children: [
                                   Icon(
-                                    mon.isOfflineMode
+                                    isOffline
                                         ? Icons.cloud_off_rounded
                                         : Icons.check_circle_outline_rounded,
                                     size: 14,
@@ -251,9 +273,13 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                               ),
                             ),
                             Text(
-                              isFil
-                                  ? 'Live auto-check (30s) • Walang kasalukuyang babala sa Maynila.'
-                                  : 'Live auto-check (30s) • No active Manila advisories right now.',
+                              isOffline
+                                  ? (isFil
+                                      ? 'Offline • Walang naka-save na abiso${mon.lastUpdated != null ? ' ($cachedAge)' : ''}. Mag-online para mag-update.'
+                                      : 'Offline • Showing last saved advisories${mon.lastUpdated != null ? ' ($cachedAge)' : ''}. Reconnect to refresh.')
+                                  : (isFil
+                                      ? 'Live auto-check (30s) • Walang kasalukuyang babala sa Maynila.'
+                                      : 'Live auto-check (30s) • No active Manila advisories right now.'),
                               style: TextStyle(fontSize: 12.5, color: subtleText),
                             ),
                           ],
@@ -1100,11 +1126,30 @@ class EmergencyMonitoringScreen extends StatelessWidget {
               ),
             ],
           ),
-          subtitle: Text(
-            isFil
-                ? 'Live status ng mga kalsada sa Maynila (Manila DRRMO) at malapit na shelter'
-                : 'Live Manila corridor passability (Manila DRRMO) & nearest official shelters',
-            style: TextStyle(fontSize: 12.5, color: subtleText),
+          subtitle: Builder(
+            builder: (_) {
+              final offlineNow = mon.isOfflineMode || !isDeviceOnline();
+              DateTime? latestFloodTs;
+              for (final c in corridors) {
+                if (c.updatedAt != null &&
+                    (latestFloodTs == null ||
+                        c.updatedAt!.isAfter(latestFloodTs))) {
+                  latestFloodTs = c.updatedAt;
+                }
+              }
+              final refTs = latestFloodTs ?? mon.lastUpdated;
+              final ageText = _formatCachedAge(refTs, isFil);
+              return Text(
+                offlineNow
+                    ? (isFil
+                        ? 'Offline • Huling naka-save na ulat sa baha${refTs != null ? ' ($ageText)' : ''}. Suriin ang kalsada bago tumawid.'
+                        : 'Offline • Last saved flood status${refTs != null ? ' ($ageText)' : ''}. Reconnect to verify live roads.')
+                    : (isFil
+                        ? 'Live status ng mga kalsada sa Maynila (Manila DRRMO) at malapit na shelter'
+                        : 'Live Manila corridor passability (Manila DRRMO) & nearest official shelters'),
+                style: TextStyle(fontSize: 12.5, color: subtleText),
+              );
+            },
           ),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
           children: [
