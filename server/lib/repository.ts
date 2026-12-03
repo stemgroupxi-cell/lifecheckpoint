@@ -196,6 +196,11 @@ export interface DataStore {
     maxRequests: number,
     windowMs: number,
   ): Promise<RateLimitResult>;
+  peekRateLimit(
+    key: string,
+    maxRequests: number,
+    windowMs: number,
+  ): Promise<RateLimitResult>;
 
   recordAdminAudit(input: {
     actorName: string;
@@ -1588,6 +1593,35 @@ export class PostgresStore implements DataStore {
     };
   }
 
+  async peekRateLimit(
+    key: string,
+    maxRequests: number,
+    windowMs: number,
+  ): Promise<RateLimitResult> {
+    const sql = await ensureSchema();
+    const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+    const rows = await sql`
+      SELECT
+        hit_count,
+        EXTRACT(EPOCH FROM (window_start + (${windowSeconds} * INTERVAL '1 second') - NOW()))::int AS retry_after
+      FROM api_rate_limits
+      WHERE rate_key = ${key}
+        AND window_start + (${windowSeconds} * INTERVAL '1 second') > NOW()
+      LIMIT 1
+    `;
+    if (rows.length === 0) {
+      return { allowed: true, remaining: maxRequests, retryAfterSeconds: 0 };
+    }
+    const count = Number(rows[0]?.hit_count ?? 0);
+    const retryAfter = Math.max(1, Number(rows[0]?.retry_after ?? windowSeconds));
+    const allowed = count < maxRequests;
+    return {
+      allowed,
+      remaining: Math.max(0, maxRequests - count),
+      retryAfterSeconds: allowed ? 0 : retryAfter,
+    };
+  }
+
   async recordAdminAudit(input: {
     actorName: string;
     actorEmail: string;
@@ -2479,6 +2513,27 @@ export class InMemoryStore implements DataStore {
     }
     existing.count += 1;
     const allowed = existing.count <= maxRequests;
+    const retryAfterSeconds = allowed
+      ? 0
+      : Math.max(1, Math.ceil((existing.windowStartMs + windowMs - now) / 1000));
+    return {
+      allowed,
+      remaining: Math.max(0, maxRequests - existing.count),
+      retryAfterSeconds,
+    };
+  }
+
+  async peekRateLimit(
+    key: string,
+    maxRequests: number,
+    windowMs: number,
+  ): Promise<RateLimitResult> {
+    const now = Date.now();
+    const existing = this.rateLimits.get(key);
+    if (!existing || now - existing.windowStartMs >= windowMs) {
+      return { allowed: true, remaining: maxRequests, retryAfterSeconds: 0 };
+    }
+    const allowed = existing.count < maxRequests;
     const retryAfterSeconds = allowed
       ? 0
       : Math.max(1, Math.ceil((existing.windowStartMs + windowMs - now) / 1000));

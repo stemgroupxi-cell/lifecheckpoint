@@ -1355,3 +1355,102 @@ test('OWASP password policy, RA 10173 JSON export, Admin Audit Trail + systemHea
   assert.ok(evalCsv.text.includes('verbal_interpretation'));
   assert.ok(evalCsv.text.includes('it_expert'));
 });
+
+test('admin access code brute-force rate limit lockout and SitRep CSV exports', async () => {
+  const store = new InMemoryStore();
+
+  // Seed a Manila resident with Family Plan + SOS check-in
+  const reg = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'sitrep.resident@manila.ph',
+      password: 'Password123',
+      fullName: 'Juan Dela Cruz',
+      householdName: 'Dela Cruz Household',
+    },
+  });
+  assert.equal(reg.status, 201);
+
+  await callApi(store, '/plan', {
+    method: 'PUT',
+    token: reg.json.token,
+    body: {
+      homeAddress: '123 España Blvd, Sampaloc, Manila',
+      primaryMeetingPoint: 'Dapitan Sports Complex',
+      personalContacts: [
+        { name: 'Ana Cruz', agencyOrRelationship: 'Spouse', phoneNumber: '09171234567' },
+      ],
+    },
+  });
+
+  await callApi(store, '/checkins', {
+    method: 'POST',
+    token: reg.json.token,
+    body: {
+      status: 'NEED ASSISTANCE',
+      note: 'Floodwater rising — stranded on 2nd floor.',
+      latitude: 14.611,
+      longitude: 120.992,
+    },
+  });
+
+  // 1. Non-admin cannot export SitRep CSVs
+  const unauthHhCsv = await callApi(store, '/admin/households/export', {
+    token: reg.json.token,
+  });
+  assert.equal(unauthHhCsv.status, 403);
+  const unauthCiCsv = await callApi(store, '/admin/checkins/export', {
+    token: reg.json.token,
+  });
+  assert.equal(unauthCiCsv.status, 403);
+
+  // 2. Authorized admin exports Households & SOS Check-Ins SitRep CSVs cleanly
+  const hhCsv = await callApi(store, '/admin/households/export', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN', 'x-forwarded-for': '10.0.0.50' },
+  });
+  assert.equal(hhCsv.status, 200);
+  assert.ok(hhCsv.text.includes('household_name,invite_code,primary_resident_name'));
+  assert.ok(hhCsv.text.includes('Dela Cruz Household'));
+  assert.ok(hhCsv.text.includes('Juan Dela Cruz'));
+  assert.ok(hhCsv.text.includes('123 España Blvd, Sampaloc, Manila'));
+  assert.ok(hhCsv.text.includes('09171234567'));
+
+  const ciCsv = await callApi(store, '/admin/checkins/export', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN', 'x-forwarded-for': '10.0.0.50' },
+  });
+  assert.equal(ciCsv.status, 200);
+  assert.ok(ciCsv.text.includes('timestamp_utc,status,acknowledged'));
+  assert.ok(ciCsv.text.includes('NEED ASSISTANCE'));
+  assert.ok(ciCsv.text.includes('sitrep.resident@manila.ph'));
+  assert.ok(ciCsv.text.includes('09171234567'));
+
+  // 3. Brute-forcing wrong x-admin-code locks out attacker IP on 10th failure (HTTP 429)
+  const attackerIp = '203.0.113.99';
+  for (let i = 0; i < 9; i++) {
+    const fail = await callApi(store, '/admin/overview', {
+      headers: { 'x-admin-code': `WRONG-CODE-${i}`, 'x-forwarded-for': attackerIp },
+    });
+    assert.equal(fail.status, 403);
+  }
+
+  const tenthFail = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'WRONG-CODE-9', 'x-forwarded-for': attackerIp },
+  });
+  assert.equal(tenthFail.status, 429);
+
+  // Even a valid code from the locked-out attacker IP is blocked during lockout
+  const blockedValid = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN', 'x-forwarded-for': attackerIp },
+  });
+  assert.equal(blockedValid.status, 429);
+
+  // Legitimate admin from a different IP still succeeds & sees audit logs
+  const legitOverview = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN', 'x-forwarded-for': '10.0.0.50' },
+  });
+  assert.equal(legitOverview.status, 200);
+  const actions = legitOverview.json.auditLogs.map((l) => l.action);
+  assert.ok(actions.includes('EXPORT_HOUSEHOLDS_CSV'));
+  assert.ok(actions.includes('EXPORT_CHECKINS_CSV'));
+  assert.ok(actions.includes('FAILED_ADMIN_CODE'));
+});

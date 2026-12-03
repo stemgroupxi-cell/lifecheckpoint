@@ -224,6 +224,9 @@ async function getActiveSession(
   };
 }
 
+const ADMIN_CODE_MAX_FAILS = 10;
+const ADMIN_CODE_LOCKOUT_MS = 15 * 60 * 1000;
+
 function hasValidAdminCode(provided: string | null | undefined): boolean {
   const configured = getEnv('ADMIN_INVITE_CODE');
   if (!configured || !provided) return false;
@@ -232,9 +235,77 @@ function hasValidAdminCode(provided: string | null | undefined): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function isAdminAuthorized(req: Request, claims: JwtClaims | null): boolean {
-  if (claims?.role === 'admin') return true;
-  return hasValidAdminCode(req.headers.get('x-admin-code'));
+async function verifyAdminCodeWithRateLimit(
+  req: Request,
+  store: DataStore,
+  claims: JwtClaims | null,
+  providedCode: string,
+  deniedMessage: string,
+): Promise<Response | null> {
+  const ip = getClientIp(req);
+  const key = `admin_code_fail:${ip}`;
+
+  try {
+    const peek = await store.peekRateLimit(
+      key,
+      ADMIN_CODE_MAX_FAILS,
+      ADMIN_CODE_LOCKOUT_MS,
+    );
+    if (!peek.allowed) {
+      return json(
+        {
+          error: `Too many failed admin access code attempts. Please wait ${peek.retryAfterSeconds} second(s) and try again.`,
+          retryAfterSeconds: peek.retryAfterSeconds,
+        },
+        429,
+        { 'retry-after': String(peek.retryAfterSeconds) },
+      );
+    }
+  } catch (err) {
+    console.warn('[LifeCheckpoint RateLimit Warning]', err);
+  }
+
+  if (hasValidAdminCode(providedCode)) {
+    return null;
+  }
+
+  const limited = await checkRateLimitOrReject(
+    store,
+    key,
+    ADMIN_CODE_MAX_FAILS - 1,
+    ADMIN_CODE_LOCKOUT_MS,
+  );
+  if (limited) return limited;
+
+  await logAdminAction(
+    store,
+    claims,
+    'FAILED_ADMIN_CODE',
+    'security',
+    ip,
+    `Rejected invalid admin access code attempt from ${ip}`,
+  );
+  return json({ error: deniedMessage }, 403);
+}
+
+async function authorizeAdminOrReject(
+  req: Request,
+  store: DataStore,
+  claims: JwtClaims | null,
+  deniedMessage: string,
+): Promise<Response | null> {
+  if (claims?.role === 'admin') return null;
+  const provided = req.headers.get('x-admin-code')?.trim() ?? '';
+  if (!provided) {
+    return json({ error: deniedMessage }, 403);
+  }
+  return verifyAdminCodeWithRateLimit(
+    req,
+    store,
+    claims,
+    provided,
+    deniedMessage,
+  );
 }
 
 function decodeWmoWeather(code: number): string {
@@ -506,9 +577,14 @@ export async function handleApiRequest(
 
       let role: UserRole = 'household';
       if (adminCode.length > 0) {
-        if (!hasValidAdminCode(adminCode)) {
-          return json({ error: 'Invalid researcher/admin invite code.' }, 403);
-        }
+        const denied = await verifyAdminCodeWithRateLimit(
+          req,
+          store,
+          null,
+          adminCode,
+          'Invalid researcher/admin invite code.',
+        );
+        if (denied) return denied;
         role = 'admin';
       }
 
@@ -1330,9 +1406,13 @@ export async function handleApiRequest(
 
     if (method === 'PATCH' && path.startsWith('/shelters/')) {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json({ error: 'Admin access required to update shelter status.' }, 403);
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin access required to update shelter status.',
+      );
+      if (denied) return denied;
 
       const id = decodeURIComponent(path.slice('/shelters/'.length)).trim();
       const body = await parseJsonBody(req);
@@ -1405,9 +1485,13 @@ export async function handleApiRequest(
 
     if (method === 'PATCH' && path.startsWith('/admin/checkins/')) {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json({ error: 'Admin authorization required.' }, 403);
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required.',
+      );
+      if (denied) return denied;
       const id = decodeURIComponent(path.slice('/admin/checkins/'.length)).trim();
       if (!id || !UUID_REGEX.test(id)) {
         return json({ error: 'Valid check-in id is required.' }, 400);
@@ -1504,9 +1588,13 @@ export async function handleApiRequest(
 
     if (method === 'POST' && path === '/admin/advisories') {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json({ error: 'Admin authorization required to post advisories.' }, 403);
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required to post advisories.',
+      );
+      if (denied) return denied;
       const body = await parseJsonBody(req);
       const title = typeof body.title === 'string' ? body.title.trim() : '';
       const message = typeof body.message === 'string' ? body.message.trim() : '';
@@ -1601,9 +1689,13 @@ export async function handleApiRequest(
 
     if (method === 'PATCH' && path.startsWith('/admin/advisories/')) {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json({ error: 'Admin authorization required.' }, 403);
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required.',
+      );
+      if (denied) return denied;
       const id = decodeURIComponent(path.slice('/admin/advisories/'.length)).trim();
       if (!id || !UUID_REGEX.test(id)) {
         return json({ error: 'Valid advisory id is required.' }, 400);
@@ -1635,9 +1727,13 @@ export async function handleApiRequest(
 
     if (method === 'DELETE' && path.startsWith('/admin/advisories/')) {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json({ error: 'Admin authorization required.' }, 403);
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required.',
+      );
+      if (denied) return denied;
       const id = decodeURIComponent(path.slice('/admin/advisories/'.length)).trim();
       if (!id || !UUID_REGEX.test(id)) {
         return json({ error: 'Valid advisory id is required.' }, 400);
@@ -1657,9 +1753,13 @@ export async function handleApiRequest(
 
     if (method === 'GET' && path === '/admin/audit-logs/export') {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json({ error: 'Admin authorization required.' }, 403);
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required.',
+      );
+      if (denied) return denied;
       const logs = await store.getAdminAuditLogs(500);
       const header = [
         'id',
@@ -1696,11 +1796,179 @@ export async function handleApiRequest(
       });
     }
 
+    if (method === 'GET' && path === '/admin/households/export') {
+      const claims = await getActiveSession(req, store);
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required.',
+      );
+      if (denied) return denied;
+
+      const overview = await store.getAdminOverview();
+      const header = [
+        'household_name',
+        'invite_code',
+        'primary_resident_name',
+        'resident_emails',
+        'home_address',
+        'emergency_contacts',
+        'readiness_pct',
+        'packed_items',
+        'total_items',
+        'household_size',
+        'adults',
+        'children',
+        'infants',
+        'seniors',
+        'pets',
+        'chronic_medical_needs',
+        'flood_prone',
+        'earthquake_zone',
+        'primary_meeting_point',
+        'secondary_meeting_point',
+        'last_synced_utc',
+      ].join(',');
+
+      const lines = overview.households.map((h) => {
+        const primaryName = h.accounts[0]?.fullName || '';
+        const emails =
+          h.accounts.length > 0
+            ? h.accounts.map((a) => `${a.fullName} <${a.email}>`).join('; ')
+            : h.memberEmails.join('; ');
+        const contacts = h.emergencyContacts
+          .map((ct) =>
+            ct.relationship
+              ? `${ct.name} (${ct.relationship}): ${ct.phoneNumber}`
+              : `${ct.name}: ${ct.phoneNumber}`,
+          )
+          .join('; ');
+        return [
+          h.name,
+          h.inviteCode,
+          primaryName,
+          emails,
+          h.homeAddress,
+          contacts,
+          h.readinessPct,
+          h.packedCount,
+          h.itemCount,
+          h.memberCount,
+          h.profile.adults,
+          h.profile.children,
+          h.profile.infants,
+          h.profile.seniors,
+          h.profile.pets,
+          h.profile.hasChronicMedicalNeeds ? 'YES' : 'NO',
+          h.profile.isFloodProne ? 'YES' : 'NO',
+          h.profile.isEarthquakeZone ? 'YES' : 'NO',
+          h.primaryMeetingPoint,
+          h.secondaryMeetingPoint,
+          h.updatedAt,
+        ]
+          .map(csvCell)
+          .join(',');
+      });
+
+      await logAdminAction(
+        store,
+        claims,
+        'EXPORT_HOUSEHOLDS_CSV',
+        'household',
+        'all',
+        `Exported ${overview.households.length} synced household record(s) to SitRep CSV`,
+      );
+
+      return new Response([header, ...lines].join('\n'), {
+        status: 200,
+        headers: {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition':
+            'attachment; filename="lifecheckpoint_households_sitrep.csv"',
+          'cache-control': 'no-store',
+        },
+      });
+    }
+
+    if (method === 'GET' && path === '/admin/checkins/export') {
+      const claims = await getActiveSession(req, store);
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required.',
+      );
+      if (denied) return denied;
+
+      const overview = await store.getAdminOverview();
+      const header = [
+        'id',
+        'timestamp_utc',
+        'status',
+        'acknowledged',
+        'acknowledged_by',
+        'acknowledged_at_utc',
+        'author_name',
+        'author_email',
+        'household_name',
+        'home_address',
+        'contact_phone',
+        'note',
+        'latitude',
+        'longitude',
+      ].join(',');
+
+      const lines = overview.recentCheckins.map((c) =>
+        [
+          c.id,
+          c.timestamp,
+          c.status,
+          c.acknowledgedAt ? 'YES' : 'NO',
+          c.acknowledgedBy ?? '',
+          c.acknowledgedAt ?? '',
+          c.authorName,
+          c.authorEmail,
+          c.householdName,
+          c.homeAddress,
+          c.contactPhone,
+          c.note,
+          c.latitude ?? '',
+          c.longitude ?? '',
+        ]
+          .map(csvCell)
+          .join(','),
+      );
+
+      await logAdminAction(
+        store,
+        claims,
+        'EXPORT_CHECKINS_CSV',
+        'checkin',
+        'all',
+        `Exported ${overview.recentCheckins.length} household check-in / SOS record(s) to SitRep CSV`,
+      );
+
+      return new Response([header, ...lines].join('\n'), {
+        status: 200,
+        headers: {
+          'content-type': 'text/csv; charset=utf-8',
+          'content-disposition':
+            'attachment; filename="lifecheckpoint_sos_checkins_sitrep.csv"',
+          'cache-control': 'no-store',
+        },
+      });
+    }
+
     if (method === 'GET' && path === '/admin/overview') {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json({ error: 'Admin authorization required.' }, 403);
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required.',
+      );
+      if (denied) return denied;
       const overview = await store.getAdminOverview();
       const evaluations = await store.getEvaluations();
       return json({
@@ -1711,9 +1979,13 @@ export async function handleApiRequest(
 
     if (method === 'POST' && path === '/admin/shelters') {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json({ error: 'Admin authorization required to add official shelters.' }, 403);
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required to add official shelters.',
+      );
+      if (denied) return denied;
 
       const body = await parseJsonBody(req);
       const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -1776,9 +2048,13 @@ export async function handleApiRequest(
 
     if (method === 'DELETE' && path.startsWith('/admin/shelters/')) {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json({ error: 'Admin authorization required to remove shelters.' }, 403);
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required to remove shelters.',
+      );
+      if (denied) return denied;
       const id = decodeURIComponent(path.slice('/admin/shelters/'.length)).trim();
       if (!id) return json({ error: 'Shelter id is required.' }, 400);
       const deleted = await store.deleteShelter(id);
@@ -1840,9 +2116,13 @@ export async function handleApiRequest(
 
     if (method === 'PATCH' && path.startsWith('/admin/flood-status/')) {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json({ error: 'Admin authorization required to update flood status.' }, 403);
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required to update flood status.',
+      );
+      if (denied) return denied;
       const id = decodeURIComponent(path.slice('/admin/flood-status/'.length)).trim();
       if (!id) return json({ error: 'Corridor id is required.' }, 400);
 
@@ -1950,24 +2230,26 @@ export async function handleApiRequest(
 
     if (method === 'GET' && path === '/evaluations/summary') {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json(
-          { error: 'Researcher/Admin authorization required to view Chapter 4 dataset.' },
-          403,
-        );
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Researcher/Admin authorization required to view Chapter 4 dataset.',
+      );
+      if (denied) return denied;
       const rows = await store.getEvaluations();
       return json(buildEvaluationSummary(rows));
     }
 
     if (method === 'GET' && path === '/evaluations/export') {
       const claims = await getActiveSession(req, store);
-      if (!isAdminAuthorized(req, claims)) {
-        return json(
-          { error: 'Researcher/Admin authorization required to export CSV.' },
-          403,
-        );
-      }
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Researcher/Admin authorization required to export CSV.',
+      );
+      if (denied) return denied;
 
       const rows = await store.getEvaluations();
       const header = [

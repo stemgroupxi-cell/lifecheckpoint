@@ -589,6 +589,40 @@ class AuthProvider extends ChangeNotifier {
     return (ok: false, csv: null, error: res.error);
   }
 
+  Future<({bool ok, String? csv, String? error})> exportAdminHouseholdsCsv({
+    String? adminCode,
+  }) async {
+    final res = await _api.request(
+      'GET',
+      '/admin/households/export',
+      token: _token,
+      headers: adminCode != null && adminCode.trim().isNotEmpty
+          ? {'x-admin-code': adminCode.trim()}
+          : null,
+    );
+    if (res.ok && res.rawText != null) {
+      return (ok: true, csv: res.rawText, error: null);
+    }
+    return (ok: false, csv: null, error: res.error);
+  }
+
+  Future<({bool ok, String? csv, String? error})> exportAdminCheckinsCsv({
+    String? adminCode,
+  }) async {
+    final res = await _api.request(
+      'GET',
+      '/admin/checkins/export',
+      token: _token,
+      headers: adminCode != null && adminCode.trim().isNotEmpty
+          ? {'x-admin-code': adminCode.trim()}
+          : null,
+    );
+    if (res.ok && res.rawText != null) {
+      return (ok: true, csv: res.rawText, error: null);
+    }
+    return (ok: false, csv: null, error: res.error);
+  }
+
   Future<({bool ok, String? jsonText, String? error})>
       exportHouseholdDataJson() async {
     if (!isAuthenticated || !hasCloudEndpoint) {
@@ -872,7 +906,7 @@ class AuthProvider extends ChangeNotifier {
     return (ok: true, error: null);
   }
 
-  Future<({bool ok, Map<String, dynamic>? advisory, String? error})>
+  Future<({bool ok, Map<String, dynamic>? advisory, int pushSent, String? error})>
       createAdvisory({
     required String title,
     required String message,
@@ -898,12 +932,14 @@ class AuthProvider extends ChangeNotifier {
       return (
         ok: true,
         advisory: Map<String, dynamic>.from(res.data!['advisory']),
+        pushSent: ((res.data?['pushSent'] ?? 0) as num).toInt(),
         error: null,
       );
     }
     return (
       ok: false,
       advisory: null,
+      pushSent: 0,
       error: res.error ?? 'Could not publish advisory.',
     );
   }
@@ -912,6 +948,10 @@ class AuthProvider extends ChangeNotifier {
       updateAdvisory({
     required String id,
     bool? isActive,
+    String? title,
+    String? message,
+    String? severity,
+    String? area,
     String? adminCode,
   }) async {
     final res = await _api.request(
@@ -923,6 +963,12 @@ class AuthProvider extends ChangeNotifier {
           : null,
       body: {
         if (isActive != null) 'isActive': isActive,
+        if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+        if (message != null && message.trim().isNotEmpty)
+          'message': message.trim(),
+        if (severity != null && severity.trim().isNotEmpty)
+          'severity': severity.trim(),
+        if (area != null && area.trim().isNotEmpty) 'area': area.trim(),
       },
     );
     if (res.ok && res.data?['advisory'] is Map) {

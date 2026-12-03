@@ -55,9 +55,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   final _householdSearchCtrl = TextEditingController();
   final _shelterSearchCtrl = TextEditingController();
   final _checkinSearchCtrl = TextEditingController();
+  final _auditSearchCtrl = TextEditingController();
   final _advisoryTitleCtrl = TextEditingController();
   final _advisoryMsgCtrl = TextEditingController();
   final _advisoryAreaCtrl = TextEditingController(text: 'City of Manila');
+  final MapController _triageMapController = MapController();
 
   String _activeAdminCode = '';
   bool _unlocked = false;
@@ -66,6 +68,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   bool _isOverviewInFlight = false;
   bool _isPostingAdvisory = false;
   bool _autoRefreshEnabled = true;
+  bool _sosAlertSoundEnabled = true;
+  int? _lastSeenPendingSosCount;
+  bool _showTriageMap = true;
+  bool _isPanningTriageMap = false;
+  String? _selectedTriageCheckinId;
+  String? _selectedTriageShelterId;
   DateTime? _lastFetchedAt;
   Timer? _autoRefreshTimer;
   String? _error;
@@ -78,6 +86,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   String _shelterCityFilter = 'ALL';
   String _checkinQuery = '';
   String _checkinFilter = 'ALL'; // ALL, HELP, EVAC, SAFE, ASSISTED
+  String _auditQuery = '';
+  String _auditCategory = 'ALL'; // ALL, SHELTER, SOS, ADVISORY, FLOOD, SECURITY
   String _advisorySeverity = 'warning'; // info, warning, critical
 
   Map<String, dynamic>? _overview;
@@ -123,6 +133,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     _householdSearchCtrl.dispose();
     _shelterSearchCtrl.dispose();
     _checkinSearchCtrl.dispose();
+    _auditSearchCtrl.dispose();
     _advisoryTitleCtrl.dispose();
     _advisoryMsgCtrl.dispose();
     _advisoryAreaCtrl.dispose();
@@ -230,8 +241,56 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         _showSnack(errMsg, isError: true);
       }
 
-      // Keep local Nearby Map shelters immediately synced with Admin changes
+      // Detect newly arrived unacknowledged SOS check-ins during live refresh & alert dispatcher
       if (res.ok && res.data != null && mounted) {
+        final nextCounts = res.data!['counts'];
+        final nextNeedHelp = nextCounts is Map
+            ? ((nextCounts['checkinsNeedingHelp'] ?? 0) as num).toInt()
+            : 0;
+        if (_lastSeenPendingSosCount != null &&
+            nextNeedHelp > _lastSeenPendingSosCount!) {
+          final delta = nextNeedHelp - _lastSeenPendingSosCount!;
+          String latestLabel = '';
+          final rawCheckins = res.data!['recentCheckins'];
+          if (rawCheckins is List) {
+            for (final item in rawCheckins) {
+              if (item is Map && item['acknowledgedAt'] == null) {
+                final st = (item['status'] ?? '').toString().toUpperCase();
+                if (st.contains('ASSIST') || st.contains('HELP')) {
+                  latestLabel =
+                      '${item['authorName'] ?? 'Resident'} (${item['householdName'] ?? 'Household'})';
+                  break;
+                }
+              }
+            }
+          }
+          if (_sosAlertSoundEnabled) {
+            playAlertChime(isCritical: true);
+          }
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: AppTheme.dangerRed,
+              duration: const Duration(seconds: 7),
+              content: Text(
+                latestLabel.isNotEmpty
+                    ? 'NEW SOS ALERT: $latestLabel needs urgent assistance!'
+                    : '$delta new household SOS alert${delta == 1 ? '' : 's'} received!',
+              ),
+              action: SnackBarAction(
+                label: 'View SOS',
+                textColor: Colors.white,
+                onPressed: () {
+                  if (!mounted) return;
+                  setState(() => _checkinFilter = 'HELP');
+                  _tabController.animateTo(2);
+                },
+              ),
+            ),
+          );
+        }
+        _lastSeenPendingSosCount = nextNeedHelp;
+
+        // Keep local Nearby Map shelters immediately synced with Admin changes
         final rawShelters = res.data!['shelters'];
         if (rawShelters is List) {
           final mapped = rawShelters
@@ -1034,10 +1093,109 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     final title = _advisoryTitleCtrl.text.trim();
     final message = _advisoryMsgCtrl.text.trim();
     final area = _advisoryAreaCtrl.text.trim();
+    final safeArea = area.isEmpty ? 'City of Manila' : area;
     if (title.isEmpty || message.isEmpty) {
       _showSnack('Please enter both an advisory title and message.',
           isError: true);
       return;
+    }
+
+    // Require explicit confirmation before sending WARNING or CRITICAL push alerts city-wide
+    if (_advisorySeverity == 'critical' || _advisorySeverity == 'warning') {
+      final health = _overview?['systemHealth'];
+      final pushSubs = health is Map
+          ? ((health['pushSubscribersCount'] ?? 0) as num).toInt()
+          : 0;
+      final isCrit = _advisorySeverity == 'critical';
+      final accent = isCrit ? AppTheme.dangerRed : AppTheme.warningAmber;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(
+                isCrit
+                    ? Icons.report_problem_rounded
+                    : Icons.warning_amber_rounded,
+                color: accent,
+                size: 22,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isCrit
+                      ? 'Confirm CRITICAL Broadcast?'
+                      : 'Confirm DRRM Warning Broadcast?',
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This alert will immediately appear on every City of Manila household dashboard and send Web Push notifications to $pushSubs subscribed device${pushSubs == 1 ? '' : 's'}.',
+                  style: const TextStyle(fontSize: 13.5),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: accent.withAlpha(22),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: accent.withAlpha(110)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${_advisorySeverity.toUpperCase()} • $safeArea',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: accent,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        message,
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: Colors.white,
+              ),
+              icon: const Icon(Icons.send_rounded, size: 16),
+              label: const Text('Confirm & Broadcast'),
+              onPressed: () => Navigator.pop(ctx, true),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
     }
 
     setState(() => _isPostingAdvisory = true);
@@ -1048,7 +1206,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         title: title,
         message: message,
         severity: _advisorySeverity,
-        area: area.isEmpty ? 'City of Manila' : area,
+        area: safeArea,
         adminCode: _activeAdminCode.isNotEmpty ? _activeAdminCode : null,
       );
       if (!mounted) return;
@@ -1056,7 +1214,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       if (res.ok) {
         _advisoryTitleCtrl.clear();
         _advisoryMsgCtrl.clear();
-        _showSnack('Official advisory published to all households!');
+        final pushMsg = res.pushSent > 0
+            ? 'Official advisory published! Web Push sent to ${res.pushSent} device${res.pushSent == 1 ? '' : 's'}.'
+            : 'Official advisory published to all households! (0 background push devices subscribed)';
+        _showSnack(pushMsg);
         await _loadOverview(silent: true);
         monitoring.refreshAdvisoriesOnly();
       } else {
@@ -1066,6 +1227,140 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       if (mounted) {
         setState(() => _isPostingAdvisory = false);
       }
+    }
+  }
+
+  Future<void> _showEditAdvisoryDialog(Map<String, dynamic> advisory) async {
+    final titleCtrl = TextEditingController(
+      text: (advisory['title'] ?? '').toString(),
+    );
+    final areaCtrl = TextEditingController(
+      text: (advisory['area'] ?? 'City of Manila').toString(),
+    );
+    final msgCtrl = TextEditingController(
+      text: (advisory['message'] ?? '').toString(),
+    );
+    String severity = (advisory['severity'] ?? 'warning').toString().toLowerCase();
+    if (severity != 'info' && severity != 'warning' && severity != 'critical') {
+      severity = 'warning';
+    }
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Edit Published Advisory'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Updates the live advisory text cleanly without sending duplicate push notifications.',
+                    style: TextStyle(fontSize: 12.5, color: AppTheme.mutedSlate),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ('info', 'Info', AppTheme.primaryAccent),
+                      ('warning', 'Warning', AppTheme.warningAmber),
+                      ('critical', 'Critical', AppTheme.dangerRed),
+                    ].map((opt) {
+                      final isSel = severity == opt.$1;
+                      return ChoiceChip(
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        label: Text(opt.$2),
+                        selected: isSel,
+                        selectedColor: opt.$3,
+                        labelStyle: TextStyle(
+                          color: isSel ? Colors.white : null,
+                          fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                        onSelected: (_) =>
+                            setDialogState(() => severity = opt.$1),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: titleCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Advisory Title *',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: areaCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Affected Area (City of Manila)',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: msgCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Official Message *',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (titleCtrl.text.trim().isEmpty ||
+                    msgCtrl.text.trim().isEmpty) {
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('Save Changes'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final nextTitle = titleCtrl.text.trim();
+    final nextArea = areaCtrl.text.trim().isEmpty
+        ? 'City of Manila'
+        : areaCtrl.text.trim();
+    final nextMsg = msgCtrl.text.trim();
+    Future.delayed(const Duration(milliseconds: 400), () {
+      titleCtrl.dispose();
+      areaCtrl.dispose();
+      msgCtrl.dispose();
+    });
+
+    if (saved != true || !mounted) return;
+    final auth = context.read<AuthProvider>();
+    final monitoring = context.read<MonitoringProvider>();
+    final res = await auth.updateAdvisory(
+      id: (advisory['id'] ?? '').toString(),
+      title: nextTitle,
+      area: nextArea,
+      message: nextMsg,
+      severity: severity,
+      adminCode: _activeAdminCode.isNotEmpty ? _activeAdminCode : null,
+    );
+    if (!mounted) return;
+    if (res.ok) {
+      _showSnack('Advisory updated cleanly.');
+      await _loadOverview(silent: true);
+      monitoring.refreshAdvisoriesOnly();
+    } else {
+      _showSnack(res.error ?? 'Could not update advisory.', isError: true);
     }
   }
 
@@ -1150,6 +1445,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     final id = (shelter['id'] ?? '').toString();
     final safeOcc = nextOccupancy.clamp(0, 100000);
     final prevOcc = ((shelter['currentOccupancy'] ?? 0) as num).toInt();
+    final cap = ((shelter['capacityPeople'] ?? 0) as num).toInt();
+    final wasOpen = shelter['isOpen'] == true;
 
     setState(() {
       final list = _overview?['shelters'] as List<dynamic>?;
@@ -1170,6 +1467,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     if (!mounted) return;
     if (res.ok) {
       _loadOverview(silent: true);
+      if (wasOpen && cap > 0 && safeOcc >= cap && prevOcc < cap) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.warningAmber,
+            duration: const Duration(seconds: 7),
+            content: Text(
+              '${shelter['name']} reached 100% capacity ($safeOcc/$cap). Switch to STANDBY so residents route elsewhere?',
+            ),
+            action: SnackBarAction(
+              label: 'Mark Standby',
+              textColor: Colors.white,
+              onPressed: () {
+                if (!mounted) return;
+                _toggleShelterOpen(shelter, false);
+              },
+            ),
+          ),
+        );
+      }
     } else {
       setState(() {
         final list = _overview?['shelters'] as List<dynamic>?;
@@ -1182,6 +1498,181 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         }
       });
       _showSnack(res.error ?? 'Could not update occupancy.', isError: true);
+    }
+  }
+
+  Future<void> _showExactOccupancyDialog(Map<String, dynamic> shelter) async {
+    final cap = ((shelter['capacityPeople'] ?? 0) as num).toInt();
+    final curOcc = ((shelter['currentOccupancy'] ?? 0) as num).toInt();
+    final occCtrl = TextEditingController(text: '$curOcc');
+
+    final nextVal = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Set Exact Shelter Occupancy'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${shelter['name']} (Capacity: $cap people)',
+              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: occCtrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Current Evacuees Count',
+                hintText: 'e.g., 145',
+              ),
+              onSubmitted: (_) {
+                final parsed = int.tryParse(occCtrl.text.trim());
+                if (parsed != null) Navigator.pop(ctx, parsed.clamp(0, 100000));
+              },
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                ActionChip(
+                  visualDensity: VisualDensity.compact,
+                  label: const Text('Empty (0)'),
+                  onPressed: () => occCtrl.text = '0',
+                ),
+                if (cap > 0)
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text('50% (${(cap * 0.5).round()})'),
+                    onPressed: () => occCtrl.text = '${(cap * 0.5).round()}',
+                  ),
+                if (cap > 0)
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text('Full ($cap)'),
+                    onPressed: () => occCtrl.text = '$cap',
+                  ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final parsed = int.tryParse(occCtrl.text.trim());
+              if (parsed == null) return;
+              Navigator.pop(ctx, parsed.clamp(0, 100000));
+            },
+            child: const Text('Update Count'),
+          ),
+        ],
+      ),
+    );
+
+    Future.delayed(const Duration(milliseconds: 350), occCtrl.dispose);
+    if (nextVal != null && mounted) {
+      await _updateShelterOccupancy(shelter, nextVal);
+    }
+  }
+
+  Future<void> _showEditFloodNoteDialog(Map<String, dynamic> corridor) async {
+    String selectedStatus =
+        (corridor['status'] ?? 'passable').toString().toLowerCase();
+    final noteCtrl = TextEditingController(
+      text: (corridor['notes'] ?? '').toString(),
+    );
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Update Manila Flood Corridor'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${corridor['corridor']} (${corridor['district']})',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ('passable', 'Passable', AppTheme.safeGreen),
+                      ('gutter_deep', 'Gutter-Deep', AppTheme.warningAmber),
+                      ('knee_deep', 'Knee-Deep', Colors.deepOrange),
+                      ('impassable', 'Not Passable', AppTheme.dangerRed),
+                    ].map((opt) {
+                      final isSel = selectedStatus == opt.$1;
+                      return ChoiceChip(
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          opt.$2,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        selected: isSel,
+                        selectedColor: opt.$3,
+                        labelStyle: TextStyle(
+                          color: isSel ? Colors.white : null,
+                          fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                        onSelected: (_) =>
+                            setDialogState(() => selectedStatus = opt.$1),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteCtrl,
+                    maxLines: 3,
+                    maxLength: 280,
+                    decoration: const InputDecoration(
+                      labelText: 'DRRMO Field Note (shown on Alerts & Map)',
+                      hintText:
+                          'e.g., Waist-deep near España–Blumentritt; passable only to rescue trucks.',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save Update'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final customNote = noteCtrl.text.trim();
+    Future.delayed(const Duration(milliseconds: 350), noteCtrl.dispose);
+    if (saved == true && mounted) {
+      await _updateFloodCorridor(
+        corridor,
+        selectedStatus,
+        notes: customNote.isNotEmpty ? customNote : null,
+      );
     }
   }
 
@@ -1263,6 +1754,52 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       }
     } else {
       _showSnack(res.error ?? 'Unable to export CSV.', isError: true);
+    }
+  }
+
+  Future<void> _exportHouseholdsCsv() async {
+    final auth = context.read<AuthProvider>();
+    final res = await auth.exportAdminHouseholdsCsv(
+      adminCode: _activeAdminCode.isNotEmpty ? _activeAdminCode : null,
+    );
+    if (!mounted) return;
+    if (res.ok && res.csv != null) {
+      final downloaded = downloadTextFile(
+        filename: 'lifecheckpoint_households_sitrep.csv',
+        content: res.csv!,
+      );
+      if (downloaded) {
+        _showSnack('Downloaded lifecheckpoint_households_sitrep.csv!');
+      } else {
+        await Clipboard.setData(ClipboardData(text: res.csv!));
+        _showSnack('Households SitRep CSV copied to clipboard.');
+      }
+      _loadOverview(silent: true);
+    } else {
+      _showSnack(res.error ?? 'Unable to export Households CSV.', isError: true);
+    }
+  }
+
+  Future<void> _exportCheckinsCsv() async {
+    final auth = context.read<AuthProvider>();
+    final res = await auth.exportAdminCheckinsCsv(
+      adminCode: _activeAdminCode.isNotEmpty ? _activeAdminCode : null,
+    );
+    if (!mounted) return;
+    if (res.ok && res.csv != null) {
+      final downloaded = downloadTextFile(
+        filename: 'lifecheckpoint_sos_checkins_sitrep.csv',
+        content: res.csv!,
+      );
+      if (downloaded) {
+        _showSnack('Downloaded lifecheckpoint_sos_checkins_sitrep.csv!');
+      } else {
+        await Clipboard.setData(ClipboardData(text: res.csv!));
+        _showSnack('SOS Check-Ins SitRep CSV copied to clipboard.');
+      }
+      _loadOverview(silent: true);
+    } else {
+      _showSnack(res.error ?? 'Unable to export Check-Ins CSV.', isError: true);
     }
   }
 
@@ -2084,6 +2621,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         actions: [
           IconButton(
             icon: Icon(
+              _sosAlertSoundEnabled
+                  ? Icons.notifications_active_outlined
+                  : Icons.notifications_off_outlined,
+              color: _sosAlertSoundEnabled ? AppTheme.primaryAccent : subtleText,
+            ),
+            tooltip: _sosAlertSoundEnabled
+                ? 'New SOS Chime ON — Tap to Mute'
+                : 'New SOS Chime Muted — Tap to Enable',
+            onPressed: () {
+              setState(() => _sosAlertSoundEnabled = !_sosAlertSoundEnabled);
+              _showSnack(
+                _sosAlertSoundEnabled
+                    ? 'Dispatcher SOS alert chime enabled.'
+                    : 'Dispatcher SOS alert chime muted.',
+              );
+            },
+          ),
+          IconButton(
+            icon: Icon(
               _autoRefreshEnabled
                   ? Icons.sync_rounded
                   : Icons.sync_disabled_rounded,
@@ -2164,6 +2720,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   _activeAdminCode = '';
                   _codeCtrl.clear();
                   _overview = null;
+                  _lastSeenPendingSosCount = null;
                 });
               },
             ),
@@ -2797,21 +3354,38 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
             const SizedBox(height: 20),
             Wrap(
               spacing: 8,
-              runSpacing: 4,
+              runSpacing: 6,
               alignment: WrapAlignment.spaceBetween,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Text(
-                  'Synced Households (${households.length})',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    color: headingColor,
-                  ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Synced Households (${households.length})',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: headingColor,
+                      ),
+                    ),
+                    Text(
+                      'Tap a card for triage details',
+                      style: TextStyle(fontSize: 12, color: subtleText),
+                    ),
+                  ],
                 ),
-                Text(
-                  'Tap a card for triage details',
-                  style: TextStyle(fontSize: 12, color: subtleText),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  icon: const Icon(Icons.download_rounded, size: 16),
+                  label: const Text(
+                    'Export SitRep .csv',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: _exportHouseholdsCsv,
                 ),
               ],
             ),
@@ -3368,29 +3942,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                         ),
                                       ),
                                     ),
-                                    IconButton(
-                                      visualDensity: VisualDensity.compact,
-                                      tooltip: '-50 evacuees',
-                                      icon: const Icon(Icons.remove_circle_outline, size: 19),
-                                      onPressed: occ <= 0
-                                          ? null
-                                          : () => _updateShelterOccupancy(
-                                                s,
-                                                (occ - 50).clamp(0, 100000),
-                                              ),
-                                    ),
-                                    IconButton(
-                                      visualDensity: VisualDensity.compact,
-                                      tooltip: '+50 evacuees',
-                                      icon: const Icon(Icons.add_circle_outline, size: 19),
-                                      onPressed: () => _updateShelterOccupancy(
-                                        s,
-                                        occ + 50,
-                                      ),
-                                    ),
                                   ],
                                 ),
-                                const SizedBox(height: 4),
+                                const SizedBox(height: 6),
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(99),
                                   child: LinearProgressIndicator(
@@ -3401,6 +3955,90 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                         : AppTheme.lightBorder,
                                     color: occColor,
                                   ),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: const Text(
+                                        '-50',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      onPressed: occ <= 0
+                                          ? null
+                                          : () => _updateShelterOccupancy(
+                                                s,
+                                                (occ - 50).clamp(0, 100000),
+                                              ),
+                                    ),
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: const Text(
+                                        '-10',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      onPressed: occ <= 0
+                                          ? null
+                                          : () => _updateShelterOccupancy(
+                                                s,
+                                                (occ - 10).clamp(0, 100000),
+                                              ),
+                                    ),
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      avatar: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 14,
+                                      ),
+                                      label: Text(
+                                        'Set ($occ)',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      onPressed: () =>
+                                          _showExactOccupancyDialog(s),
+                                    ),
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: const Text(
+                                        '+10',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      onPressed: () => _updateShelterOccupancy(
+                                        s,
+                                        occ + 10,
+                                      ),
+                                    ),
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: const Text(
+                                        '+50',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      onPressed: () => _updateShelterOccupancy(
+                                        s,
+                                        occ + 50,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                                 const SizedBox(height: 10),
                               ],
@@ -3499,8 +4137,66 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       child: ResponsiveContainer(
         maxWidth: 1000,
         child: ListView(
+          physics: _isPanningTriageMap
+              ? const NeverScrollableScrollPhysics()
+              : const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
           children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Household SOS & Safety Check-Ins (${allCheckins.length})',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: headingColor,
+                      ),
+                    ),
+                    Text(
+                      pendingHelpCount > 0
+                          ? '$pendingHelpCount pending SOS alert${pendingHelpCount == 1 ? '' : 's'} needing DRRM dispatch'
+                          : 'All incoming check-ins reviewed • Live 30s sync',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: pendingHelpCount > 0
+                            ? AppTheme.dangerRed
+                            : subtleText,
+                        fontWeight: pendingHelpCount > 0
+                            ? FontWeight.w700
+                            : FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  icon: const Icon(Icons.download_rounded, size: 16),
+                  label: const Text(
+                    'Export SOS .csv',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: _exportCheckinsCsv,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _buildSosTriageMapCard(
+              allCheckins,
+              isDark,
+              headingColor,
+              subtleText,
+            ),
+            const SizedBox(height: 12),
             TextField(
               controller: _checkinSearchCtrl,
               decoration: InputDecoration(
@@ -3854,6 +4550,664 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     );
   }
 
+  Widget _buildSosTriageMapCard(
+    List<Map<String, dynamic>> allCheckins,
+    bool isDark,
+    Color headingColor,
+    Color subtleText,
+  ) {
+    final shelters = (_overview?['shelters'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .where((s) => s['latitude'] != null && s['longitude'] != null)
+        .toList();
+
+    final sosPins = allCheckins.where((c) {
+      if (c['acknowledgedAt'] != null) return false;
+      if (c['latitude'] == null || c['longitude'] == null) return false;
+      final st = (c['status'] ?? '').toString().toUpperCase();
+      return st.contains('ASSIST') || st.contains('HELP');
+    }).toList();
+
+    final evacPins = allCheckins.where((c) {
+      if (c['acknowledgedAt'] != null) return false;
+      if (c['latitude'] == null || c['longitude'] == null) return false;
+      final st = (c['status'] ?? '').toString().toUpperCase();
+      return st.contains('EVAC');
+    }).toList();
+
+    final openShelterCount =
+        shelters.where((s) => s['isOpen'] == true).length;
+
+    Map<String, dynamic>? selectedCheckin;
+    if (_selectedTriageCheckinId != null) {
+      for (final c in [...sosPins, ...evacPins]) {
+        if ((c['id'] ?? '').toString() == _selectedTriageCheckinId) {
+          selectedCheckin = c;
+          break;
+        }
+      }
+    }
+    Map<String, dynamic>? selectedShelter;
+    if (selectedCheckin == null && _selectedTriageShelterId != null) {
+      for (final s in shelters) {
+        if ((s['id'] ?? '').toString() == _selectedTriageShelterId) {
+          selectedShelter = s;
+          break;
+        }
+      }
+    }
+
+    const manilaCenter = LatLng(14.5900, 120.9820);
+    final initialFocus = sosPins.isNotEmpty
+        ? LatLng(
+            (sosPins.first['latitude'] as num).toDouble(),
+            (sosPins.first['longitude'] as num).toDouble(),
+          )
+        : (evacPins.isNotEmpty
+            ? LatLng(
+                (evacPins.first['latitude'] as num).toDouble(),
+                (evacPins.first['longitude'] as num).toDouble(),
+              )
+            : manilaCenter);
+
+    void zoomTriageMap(double delta) {
+      try {
+        final cam = _triageMapController.camera;
+        _triageMapController.move(
+          cam.center,
+          (cam.zoom + delta).clamp(10.0, 18.0),
+        );
+      } catch (_) {}
+    }
+
+    final markers = <Marker>[
+      // Shelters underneath active SOS pins
+      ...shelters.map((s) {
+        final sid = (s['id'] ?? '').toString();
+        final isOpen = s['isOpen'] == true;
+        final isSel = sid == _selectedTriageShelterId && selectedCheckin == null;
+        final pinColor =
+            isOpen ? Colors.teal.shade700 : Colors.blueGrey.shade500;
+        return Marker(
+          point: LatLng(
+            (s['latitude'] as num).toDouble(),
+            (s['longitude'] as num).toDouble(),
+          ),
+          width: isSel ? 34 : 26,
+          height: isSel ? 34 : 26,
+          child: GestureDetector(
+            onTap: () => setState(() {
+              _selectedTriageCheckinId = null;
+              _selectedTriageShelterId = sid;
+            }),
+            child: Container(
+              decoration: BoxDecoration(
+                color: pinColor,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white,
+                  width: isSel ? 2.5 : 1.6,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withAlpha(65),
+                    blurRadius: 4,
+                  ),
+                ],
+              ),
+              child: Icon(
+                Icons.roofing_rounded,
+                size: isSel ? 17 : 13,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        );
+      }),
+      // Evacuating pins
+      ...evacPins.map((c) {
+        final cid = (c['id'] ?? '').toString();
+        final isSel = cid == _selectedTriageCheckinId;
+        return Marker(
+          point: LatLng(
+            (c['latitude'] as num).toDouble(),
+            (c['longitude'] as num).toDouble(),
+          ),
+          width: isSel ? 40 : 32,
+          height: isSel ? 40 : 32,
+          child: GestureDetector(
+            onTap: () => setState(() {
+              _selectedTriageShelterId = null;
+              _selectedTriageCheckinId = cid;
+            }),
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppTheme.warningAmber,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white,
+                  width: isSel ? 3 : 2,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppTheme.warningAmber.withAlpha(110),
+                    blurRadius: isSel ? 9 : 5,
+                  ),
+                ],
+              ),
+              child: Icon(
+                Icons.directions_run_rounded,
+                size: isSel ? 20 : 16,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        );
+      }),
+      // Top layer: Active SOS pins
+      ...sosPins.map((c) {
+        final cid = (c['id'] ?? '').toString();
+        final isSel = cid == _selectedTriageCheckinId;
+        return Marker(
+          point: LatLng(
+            (c['latitude'] as num).toDouble(),
+            (c['longitude'] as num).toDouble(),
+          ),
+          width: isSel ? 44 : 36,
+          height: isSel ? 44 : 36,
+          child: GestureDetector(
+            onTap: () => setState(() {
+              _selectedTriageShelterId = null;
+              _selectedTriageCheckinId = cid;
+            }),
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppTheme.dangerRed,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white,
+                  width: isSel ? 3 : 2,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppTheme.dangerRed.withAlpha(140),
+                    blurRadius: isSel ? 12 : 7,
+                    spreadRadius: isSel ? 2 : 1,
+                  ),
+                ],
+              ),
+              child: Icon(
+                Icons.sos_rounded,
+                size: isSel ? 22 : 18,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        );
+      }),
+    ];
+
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _showTriageMap = !_showTriageMap),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: (sosPins.isNotEmpty
+                              ? AppTheme.dangerRed
+                              : Colors.teal.shade700)
+                          .withAlpha(isDark ? 45 : 20),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Icon(
+                      Icons.map_rounded,
+                      size: 18,
+                      color: sosPins.isNotEmpty
+                          ? AppTheme.dangerRed
+                          : (isDark
+                              ? Colors.tealAccent
+                              : Colors.teal.shade700),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Live Manila SOS & Shelter Triage Map',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                            color: headingColor,
+                          ),
+                        ),
+                        Text(
+                          '${sosPins.length} SOS • ${evacPins.length} Evacuating • $openShelterCount Open Shelters (tap any pin)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: subtleText),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _showTriageMap ? 'Hide' : 'Show',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: isDark
+                          ? Colors.lightBlue.shade200
+                          : AppTheme.primaryNavy,
+                    ),
+                  ),
+                  Icon(
+                    _showTriageMap
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    size: 19,
+                    color: isDark
+                        ? Colors.lightBlue.shade200
+                        : AppTheme.primaryNavy,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_showTriageMap) ...[
+            Divider(
+              height: 1,
+              color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+            ),
+            Listener(
+              onPointerDown: (_) {
+                if (!_isPanningTriageMap) {
+                  setState(() => _isPanningTriageMap = true);
+                }
+              },
+              onPointerUp: (_) {
+                if (_isPanningTriageMap) {
+                  setState(() => _isPanningTriageMap = false);
+                }
+              },
+              onPointerCancel: (_) {
+                if (_isPanningTriageMap) {
+                  setState(() => _isPanningTriageMap = false);
+                }
+              },
+              child: SizedBox(
+                height: 250,
+                child: Stack(
+                  children: [
+                    FlutterMap(
+                      mapController: _triageMapController,
+                      options: MapOptions(
+                        initialCenter: initialFocus,
+                        initialZoom: 12.7,
+                        minZoom: 10.0,
+                        maxZoom: 18.0,
+                        interactionOptions: const InteractionOptions(
+                          flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                        ),
+                        onTap: (_, __) {
+                          if (_selectedTriageCheckinId != null ||
+                              _selectedTriageShelterId != null) {
+                            setState(() {
+                              _selectedTriageCheckinId = null;
+                              _selectedTriageShelterId = null;
+                            });
+                          }
+                        },
+                      ),
+                      children: [
+                        TileLayer(
+                          urlTemplate:
+                              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                          userAgentPackageName: 'com.lifecheckpoint.app',
+                        ),
+                        MarkerLayer(markers: markers),
+                      ],
+                    ),
+                    // Top-left compact legend
+                    Positioned(
+                      top: 8,
+                      left: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (isDark ? AppTheme.darkCard : Colors.white)
+                              .withAlpha(240),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(
+                            color: isDark
+                                ? AppTheme.darkBorder
+                                : AppTheme.lightBorder,
+                          ),
+                        ),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            _triageLegendItem(
+                              AppTheme.dangerRed,
+                              'SOS (${sosPins.length})',
+                              headingColor,
+                            ),
+                            _triageLegendItem(
+                              AppTheme.warningAmber,
+                              'Evac (${evacPins.length})',
+                              headingColor,
+                            ),
+                            _triageLegendItem(
+                              Colors.teal.shade700,
+                              'Open Shelter',
+                              headingColor,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    // Top-right map zoom + recenter controls
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Column(
+                        children: [
+                          _triageMapBtn(
+                            icon: Icons.add_rounded,
+                            tooltip: 'Zoom in',
+                            isDark: isDark,
+                            onTap: () => zoomTriageMap(1.0),
+                          ),
+                          const SizedBox(height: 5),
+                          _triageMapBtn(
+                            icon: Icons.remove_rounded,
+                            tooltip: 'Zoom out',
+                            isDark: isDark,
+                            onTap: () => zoomTriageMap(-1.0),
+                          ),
+                          const SizedBox(height: 5),
+                          _triageMapBtn(
+                            icon: Icons.my_location_rounded,
+                            tooltip: 'Center City of Manila',
+                            isDark: isDark,
+                            onTap: () {
+                              try {
+                                _triageMapController.move(initialFocus, 12.8);
+                              } catch (_) {}
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (selectedCheckin != null) ...[
+              Divider(
+                height: 1,
+                color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+              ),
+              Builder(
+                builder: (_) {
+                  final sc = selectedCheckin!;
+                  final st = (sc['status'] ?? '').toString().toUpperCase();
+                  final isHelp = st.contains('ASSIST') || st.contains('HELP');
+                  final phone = (sc['contactPhone'] ?? '').toString().trim();
+                  final addr = (sc['homeAddress'] ?? '').toString().trim();
+                  return Container(
+                    width: double.infinity,
+                    color: (isHelp ? AppTheme.dangerRed : AppTheme.warningAmber)
+                        .withAlpha(isDark ? 36 : 16),
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${sc['authorName'] ?? 'Resident'} • ${sc['householdName'] ?? 'Household'}',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: headingColor,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.close_rounded, size: 17),
+                              onPressed: () => setState(
+                                () => _selectedTriageCheckinId = null,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (addr.isNotEmpty)
+                          Text(
+                            addr,
+                            style: TextStyle(fontSize: 12, color: subtleText),
+                          ),
+                        if ((sc['note'] ?? '').toString().trim().isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(
+                              (sc['note'] ?? '').toString(),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: headingColor,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            if (phone.isNotEmpty)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 34),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.call_rounded, size: 15),
+                                label: Text(
+                                  'Call ($phone)',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                onPressed: () => ActionFeedback.callWithFeedback(
+                                  context,
+                                  context.read<EmergencyProvider>(),
+                                  phone,
+                                  (sc['householdName'] ?? 'Household')
+                                      .toString(),
+                                ),
+                              ),
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 34),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                              ),
+                              icon: const Icon(Icons.map_outlined, size: 15),
+                              label: const Text(
+                                'Directions',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                              onPressed: () =>
+                                  ActionFeedback.openMapWithFeedback(
+                                context,
+                                context.read<EmergencyProvider>(),
+                                (sc['latitude'] as num).toDouble(),
+                                (sc['longitude'] as num).toDouble(),
+                                '${sc['householdName'] ?? 'Household'} (${sc['authorName'] ?? 'Resident'})',
+                              ),
+                            ),
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: AppTheme.safeGreen,
+                                foregroundColor: Colors.white,
+                                minimumSize: const Size(0, 34),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.task_alt_rounded,
+                                size: 15,
+                              ),
+                              label: Text(
+                                isHelp ? 'Mark Assisted' : 'Acknowledge',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              onPressed: () {
+                                setState(() => _selectedTriageCheckinId = null);
+                                _toggleCheckinAcknowledged(sc, true);
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ] else if (selectedShelter != null) ...[
+              Divider(
+                height: 1,
+                color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+              ),
+              Builder(
+                builder: (_) {
+                  final sh = selectedShelter!;
+                  final isOpen = sh['isOpen'] == true;
+                  final occ = ((sh['currentOccupancy'] ?? 0) as num).toInt();
+                  final cap = ((sh['capacityPeople'] ?? 0) as num).toInt();
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.roofing_rounded,
+                          size: 18,
+                          color: isOpen
+                              ? Colors.teal.shade700
+                              : Colors.blueGrey.shade500,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${sh['name']} (${isOpen ? 'OPEN' : 'STANDBY'})',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: headingColor,
+                                ),
+                              ),
+                              Text(
+                                'Occupancy: $occ / $cap • ${sh['address'] ?? 'City of Manila'}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: subtleText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.close_rounded, size: 17),
+                          onPressed: () =>
+                              setState(() => _selectedTriageShelterId = null),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _triageLegendItem(Color color, String label, Color textColor) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: textColor,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _triageMapBtn({
+    required IconData icon,
+    required String tooltip,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: (isDark ? AppTheme.darkCard : Colors.white).withAlpha(242),
+        elevation: 2,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Icon(
+              icon,
+              size: 18,
+              color: isDark ? Colors.white : AppTheme.primaryNavy,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildAdvisoriesTab(bool isDark, Color headingColor, Color subtleText) {
     final advisories = (_overview?['advisories'] as List<dynamic>? ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
@@ -4185,20 +5539,55 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                       ...floodCorridors.map((fc) {
                         final curStatus =
                             (fc['status'] ?? 'passable').toString().toLowerCase();
+                        final curNotes = (fc['notes'] ?? '').toString().trim();
                         return Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.only(bottom: 14),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                '${fc['corridor']} (${fc['district']})',
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: headingColor,
-                                ),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${fc['corridor']} (${fc['district']})',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: headingColor,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.edit_note_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text(
+                                      'Edit Note',
+                                      style: TextStyle(fontSize: 12),
+                                    ),
+                                    onPressed: () =>
+                                        _showEditFloodNoteDialog(fc),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(height: 6),
+                              if (curNotes.isNotEmpty) ...[
+                                Text(
+                                  curNotes,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontStyle: FontStyle.italic,
+                                    color: subtleText,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                              ],
                               Wrap(
                                 spacing: 6,
                                 runSpacing: 6,
@@ -4377,10 +5766,26 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                 style: TextStyle(fontSize: 12, color: subtleText),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 4),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 8),
+                              ),
+                              icon: const Icon(
+                                Icons.edit_outlined,
+                                size: 16,
+                              ),
+                              label: const Text('Edit'),
+                              onPressed: () => _showEditAdvisoryDialog(a),
+                            ),
                             TextButton.icon(
                               style: TextButton.styleFrom(
                                 foregroundColor: AppTheme.dangerRed,
+                                visualDensity: VisualDensity.compact,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 8),
                               ),
                               icon: const Icon(
                                 Icons.delete_outline_rounded,
@@ -4453,20 +5858,45 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
 
   Color _auditActionColor(String action) {
     final up = action.toUpperCase();
-    if (up.contains('DELETE')) return AppTheme.dangerRed;
+    if (up.contains('DELETE') || up.contains('FAILED')) {
+      return AppTheme.dangerRed;
+    }
     if (up.contains('PUBLISH') || up.contains('CREATE')) {
       return AppTheme.safeGreen;
     }
     if (up.contains('FLOOD') || up.contains('REOPEN')) {
       return AppTheme.warningAmber;
     }
+    if (up.contains('EXPORT')) {
+      return Colors.teal.shade700;
+    }
     return AppTheme.primaryAccent;
   }
 
   Widget _buildAuditLogTab(bool isDark, Color headingColor, Color subtleText) {
-    final logs = (_overview?['auditLogs'] as List<dynamic>? ?? [])
+    final allLogs = (_overview?['auditLogs'] as List<dynamic>? ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+
+    final q = _auditQuery.trim().toLowerCase();
+    final logs = allLogs.where((entry) {
+      final tType = (entry['targetType'] ?? '').toString().toLowerCase();
+      final action = (entry['action'] ?? '').toString().toLowerCase();
+      if (_auditCategory == 'SHELTER' && tType != 'shelter') return false;
+      if (_auditCategory == 'SOS' && tType != 'checkin') return false;
+      if (_auditCategory == 'ADVISORY' && tType != 'advisory') return false;
+      if (_auditCategory == 'FLOOD' && tType != 'flood_corridor') return false;
+      if (_auditCategory == 'SECURITY' &&
+          tType != 'security' &&
+          !action.contains('failed')) {
+        return false;
+      }
+      if (q.isEmpty) return true;
+      final hay =
+          '${entry['actorName']} ${entry['actorEmail']} ${entry['action']} ${entry['targetType']} ${entry['summary']}'
+              .toLowerCase();
+      return hay.contains(q);
+    }).toList();
 
     return RefreshIndicator(
       onRefresh: () => _loadOverview(),
@@ -4497,7 +5927,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Tracks every shelter, occupancy, flood corridor, advisory, and SOS acknowledgement change (${logs.length} shown).',
+                          'Tracks shelters, flood corridors, advisories, SOS actions, CSV exports, and security events (${logs.length}/${allLogs.length} shown).',
                           style: TextStyle(fontSize: 12.5, color: subtleText),
                         ),
                       ],
@@ -4523,12 +5953,60 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               ),
             ),
             const SizedBox(height: 12),
+            TextField(
+              controller: _auditSearchCtrl,
+              decoration: InputDecoration(
+                hintText: 'Search by admin name, email, action, or summary...',
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: _auditQuery.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear_rounded, size: 18),
+                        onPressed: () {
+                          _auditSearchCtrl.clear();
+                          setState(() => _auditQuery = '');
+                        },
+                      )
+                    : null,
+                isDense: true,
+              ),
+              onChanged: (v) => setState(() => _auditQuery = v),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                ('ALL', 'All', AppTheme.primaryNavy),
+                ('SHELTER', 'Shelters', Colors.teal.shade700),
+                ('SOS', 'SOS', AppTheme.dangerRed),
+                ('ADVISORY', 'Advisories', AppTheme.primaryAccent),
+                ('FLOOD', 'Flood', AppTheme.warningAmber),
+                ('SECURITY', 'Security', Colors.deepOrange),
+              ].map((opt) {
+                final isSel = _auditCategory == opt.$1;
+                return ChoiceChip(
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  label: Text(opt.$2, style: const TextStyle(fontSize: 12)),
+                  selected: isSel,
+                  selectedColor: opt.$3,
+                  labelStyle: TextStyle(
+                    color: isSel ? Colors.white : headingColor,
+                    fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                  onSelected: (_) => setState(() => _auditCategory = opt.$1),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
             if (logs.isEmpty)
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(20),
                   child: Text(
-                    'No admin actions recorded yet. Shelter status, occupancy, flood corridor, advisory, and SOS check-in changes will appear here automatically.',
+                    allLogs.isEmpty
+                        ? 'No admin actions recorded yet. Shelter status, occupancy, flood corridor, advisory, and SOS check-in changes will appear here automatically.'
+                        : 'No audit log entries match your current filter.',
                     style: TextStyle(fontSize: 14, color: subtleText),
                   ),
                 ),
