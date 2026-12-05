@@ -197,8 +197,11 @@ export async function ensureSchema(): Promise<SqlClient> {
               if (!check[0]?.has_audit_logs) {
                 await ensureAdminAuditTable(q);
               }
+              await syncOfficialShelterCoordinates(q);
             }
           });
+        } else {
+          await syncOfficialShelterCoordinates(sql);
         }
         schemaVerified = true;
         lastHealthyAt = Date.now();
@@ -213,6 +216,33 @@ export async function ensureSchema(): Promise<SqlClient> {
     lastHealthyAt = Date.now();
   }
   return sql;
+}
+
+async function syncOfficialShelterCoordinates(sql: SqlClient): Promise<void> {
+  // Tighten legacy approximate seed coordinates to verified OSM building locations
+  // without overwriting occupancy, open status, or manually relocated pins.
+  await sql`
+    UPDATE evacuation_centers AS ec
+    SET
+      latitude = v.new_lat,
+      longitude = v.new_lng,
+      updated_at = NOW()
+    FROM (
+      VALUES
+        ('manila_rizal_memorial', 14.5633::double precision, 120.9922::double precision, 14.5634::double precision, 120.9920::double precision),
+        ('manila_paco_arena', 14.5794::double precision, 120.9936::double precision, 14.5810::double precision, 120.9943::double precision),
+        ('manila_delpan_complex', 14.5988::double precision, 120.9647::double precision, 14.5986::double precision, 120.9659::double precision),
+        ('manila_baseco_center', 14.5889::double precision, 120.9622::double precision, 14.5903::double precision, 120.9592::double precision),
+        ('manila_san_andres_complex', 14.5701::double precision, 120.9918::double precision, 14.5690::double precision, 120.9877::double precision),
+        ('manila_paraiso_complex', 14.5661::double precision, 120.9896::double precision, 14.5662::double precision, 120.9893::double precision),
+        ('manila_dapitan_complex', 14.6158::double precision, 120.9950::double precision, 14.6179::double precision, 120.9960::double precision),
+        ('manila_patricia_complex', 14.6260::double precision, 120.9735::double precision, 14.6343::double precision, 120.9741::double precision)
+    ) AS v(id, old_lat, old_lng, new_lat, new_lng)
+    WHERE ec.id = v.id
+      AND ec.is_official = TRUE
+      AND ABS(ec.latitude - v.old_lat) < 0.0002
+      AND ABS(ec.longitude - v.old_lng) < 0.0002
+  `;
 }
 
 async function safeRevokeTable(sql: SqlClient, tableName: string): Promise<void> {
@@ -485,7 +515,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
         'manila_rizal_memorial',
         'Rizal Memorial Sports Complex (Official City Shelter)',
         'Pablo Ocampo Sr. St. (Vito Cruz), Malate, Manila',
-        'Manila', 14.5633, 120.9922,
+        'Manila', 14.5634, 120.9920,
         'Manila DRRMO Operations Center', '(02) 8568-6909', 3000, TRUE,
         'Large Indoor Arena, Medical Staging Area, Relief Distribution Hub', TRUE
       ),
@@ -493,7 +523,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
         'manila_paco_arena',
         'Paco Arena & Sports Complex (City Evacuation Center)',
         'Paz St. cor. Perdigon St., Paco, Manila',
-        'Manila', 14.5794, 120.9936,
+        'Manila', 14.5810, 120.9943,
         'Manila DRRMO Dispatch', '(02) 8568-6909', 1000, TRUE,
         'Multi-Purpose Covered Arena, Community Assembly & Relief Staging', TRUE
       ),
@@ -501,7 +531,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
         'manila_delpan_complex',
         'Delpan Sports Complex Evacuation Center',
         'Delpan St., San Nicolas / Tondo, Manila',
-        'Manila', 14.5988, 120.9647,
+        'Manila', 14.5986, 120.9659,
         'Manila DRRMO Operations Center', '(02) 8568-6909', 1200, TRUE,
         'Designated City of Manila Typhoon & Fire Evacuation Complex', TRUE
       ),
@@ -509,7 +539,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
         'manila_baseco_center',
         'Baseco Evacuation Center',
         'Baseco Compound, Port Area, Manila',
-        'Manila', 14.5889, 120.9622,
+        'Manila', 14.5903, 120.9592,
         'Manila DRRMO Operations Center', '(02) 8568-6909', 1500, TRUE,
         'Coastal Surge & Flood Evacuation Facility, Relief Staging', TRUE
       ),
@@ -517,7 +547,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
         'manila_san_andres_complex',
         'San Andres Sports Complex (Manila Evacuation Center)',
         'San Andres St., Malate / San Andres, Manila',
-        'Manila', 14.5701, 120.9918,
+        'Manila', 14.5690, 120.9877,
         'Manila DRRMO Operations Center', '(02) 8568-6909', 2000, TRUE,
         'Indoor Sports Arena, Medical Triage & Relief Distribution Hub', TRUE
       ),
@@ -525,7 +555,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
         'manila_paraiso_complex',
         'Paraiso ng Batang Maynila Evacuation Complex',
         'Quirino Ave. cor. Adriatico St., Malate, Manila',
-        'Manila', 14.5661, 120.9896,
+        'Manila', 14.5662, 120.9893,
         'Manila DRRMO Operations Center', '(02) 8568-6909', 1200, TRUE,
         'Covered Assembly Grounds, First-Aid & Community Relief Post', TRUE
       ),
@@ -533,7 +563,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
         'manila_dapitan_complex',
         'Dapitan Sports Complex Evacuation Center',
         'Instruccion St. cor. Dapitan St., Sampaloc, Manila',
-        'Manila', 14.6158, 120.9950,
+        'Manila', 14.6179, 120.9960,
         'Manila DRRMO Operations Center', '(02) 8568-6909', 1500, TRUE,
         'Covered Multi-Purpose Court, Sampaloc District Evacuation Hub', TRUE
       ),
@@ -541,7 +571,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
         'manila_patricia_complex',
         'Patricia Sports Complex Evacuation Center',
         'Gagalangin, Tondo, Manila',
-        'Manila', 14.6260, 120.9735,
+        'Manila', 14.6343, 120.9741,
         'Manila DRRMO Operations Center', '(02) 8568-6909', 1500, TRUE,
         'Covered Gymnasium, Tondo District Typhoon & Fire Evacuation Center', TRUE
       )

@@ -29,11 +29,11 @@ class _CityPreset {
 
 const List<_CityPreset> _manilaPresets = [
   _CityPreset('Ermita / Malate', 'Manila', LatLng(14.5735, 120.9875)),
-  _CityPreset('Paco', 'Manila', LatLng(14.5794, 120.9936)),
-  _CityPreset('San Andres', 'Manila', LatLng(14.5701, 120.9918)),
+  _CityPreset('Paco', 'Manila', LatLng(14.5810, 120.9943)),
+  _CityPreset('San Andres', 'Manila', LatLng(14.5690, 120.9877)),
   _CityPreset('Tondo / San Nicolas', 'Manila', LatLng(14.6120, 120.9690)),
-  _CityPreset('Port Area / Baseco', 'Manila', LatLng(14.5889, 120.9622)),
-  _CityPreset('Sampaloc', 'Manila', LatLng(14.6158, 120.9950)),
+  _CityPreset('Port Area / Baseco', 'Manila', LatLng(14.5903, 120.9592)),
+  _CityPreset('Sampaloc', 'Manila', LatLng(14.6179, 120.9960)),
   _CityPreset('Sta. Mesa / San Miguel', 'Manila', LatLng(14.6020, 121.0125)),
   _CityPreset('Sta. Ana / Pandacan', 'Manila', LatLng(14.5812, 121.0128)),
   _CityPreset('Quiapo / Sta. Cruz', 'Manila', LatLng(14.6010, 120.9830)),
@@ -76,6 +76,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   bool _isPanningTriageMap = false;
   String? _selectedTriageCheckinId;
   String? _selectedTriageShelterId;
+  int _triageAlertCursor = 0;
   DateTime? _lastFetchedAt;
   Timer? _autoRefreshTimer;
   String? _error;
@@ -4807,25 +4808,43 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     }
 
     const manilaCenter = LatLng(14.5900, 120.9820);
-    final initialFocus = sosPins.isNotEmpty
-        ? LatLng(
-            (sosPins.first['latitude'] as num).toDouble(),
-            (sosPins.first['longitude'] as num).toDouble(),
-          )
-        : (evacPins.isNotEmpty
-            ? LatLng(
-                (evacPins.first['latitude'] as num).toDouble(),
-                (evacPins.first['longitude'] as num).toDouble(),
-              )
-            : manilaCenter);
+    final activeAlertPins = [...sosPins, ...evacPins];
+    bool isWithinMetroManila(double lat, double lng) =>
+        lat >= 14.35 && lat <= 14.85 && lng >= 120.80 && lng <= 121.20;
+    LatLng initialFocus = manilaCenter;
+    for (final c in activeAlertPins) {
+      final lat = (c['latitude'] as num).toDouble();
+      final lng = (c['longitude'] as num).toDouble();
+      if (isWithinMetroManila(lat, lng)) {
+        initialFocus = LatLng(lat, lng);
+        break;
+      }
+    }
 
     void zoomTriageMap(double delta) {
       try {
         final cam = _triageMapController.camera;
         _triageMapController.move(
           cam.center,
-          (cam.zoom + delta).clamp(10.0, 18.0),
+          (cam.zoom + delta).clamp(5.5, 18.0),
         );
+      } catch (_) {}
+    }
+
+    void jumpToNextActivePin() {
+      if (activeAlertPins.isEmpty) return;
+      final idx = _triageAlertCursor % activeAlertPins.length;
+      final target = activeAlertPins[idx];
+      final lat = (target['latitude'] as num).toDouble();
+      final lng = (target['longitude'] as num).toDouble();
+      final cid = (target['id'] ?? '').toString();
+      setState(() {
+        _triageAlertCursor = (idx + 1) % activeAlertPins.length;
+        _selectedTriageShelterId = null;
+        _selectedTriageCheckinId = cid;
+      });
+      try {
+        _triageMapController.move(LatLng(lat, lng), 14.5);
       } catch (_) {}
     }
 
@@ -5063,7 +5082,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                       options: MapOptions(
                         initialCenter: initialFocus,
                         initialZoom: 12.7,
-                        minZoom: 10.0,
+                        minZoom: 5.5,
                         maxZoom: 18.0,
                         interactionOptions: const InteractionOptions(
                           flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
@@ -5157,15 +5176,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                           ),
                           const SizedBox(height: 5),
                           _triageMapBtn(
-                            icon: Icons.my_location_rounded,
-                            tooltip: 'Center City of Manila',
+                            icon: Icons.location_city_rounded,
+                            tooltip: 'Center City of Manila Shelters',
                             isDark: isDark,
                             onTap: () {
                               try {
-                                _triageMapController.move(initialFocus, 12.8);
+                                _triageMapController.move(manilaCenter, 12.7);
                               } catch (_) {}
                             },
                           ),
+                          if (activeAlertPins.isNotEmpty) ...[
+                            const SizedBox(height: 5),
+                            _triageMapBtn(
+                              icon: sosPins.isNotEmpty
+                                  ? Icons.sos_rounded
+                                  : Icons.my_location_rounded,
+                              tooltip: activeAlertPins.length > 1
+                                  ? 'Jump to Next Active SOS / Evac Pin (${activeAlertPins.length})'
+                                  : 'Jump to Active SOS / Evac Pin',
+                              isDark: isDark,
+                              iconColor: sosPins.isNotEmpty
+                                  ? AppTheme.dangerRed
+                                  : AppTheme.warningAmber,
+                              onTap: jumpToNextActivePin,
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -5414,6 +5449,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     required String tooltip,
     required bool isDark,
     required VoidCallback onTap,
+    Color? iconColor,
   }) {
     return Tooltip(
       message: tooltip,
@@ -5429,7 +5465,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
             child: Icon(
               icon,
               size: 18,
-              color: isDark ? Colors.white : AppTheme.primaryNavy,
+              color: iconColor ?? (isDark ? Colors.white : AppTheme.primaryNavy),
             ),
           ),
         ),

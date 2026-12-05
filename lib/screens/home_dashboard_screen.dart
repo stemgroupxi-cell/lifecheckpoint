@@ -1412,6 +1412,12 @@ class HomeDashboardScreen extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   onPressed: () async {
+                    if (!emergency.hasLiveGps && !emergency.isLocating) {
+                      await emergency.detectLiveGps().timeout(
+                            const Duration(milliseconds: 2500),
+                            onTimeout: () => false,
+                          );
+                    }
                     await monitoring.addSafetyCheckIn(
                       'SAFE',
                       isFil
@@ -1538,114 +1544,198 @@ class HomeDashboardScreen extends StatelessWidget {
     );
     int? selectedPreset;
 
+    if (!emergency.hasLiveGps && !emergency.isLocating) {
+      emergency.detectLiveGps();
+    }
+
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(
-            isFil ? 'Magpadala ng Need Help Alert?' : 'Send Need Help Alert?',
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isFil
-                      ? 'Ipapaalam nito sa iyong pamilya at sa DRRM Portal ang iyong lokasyon at mensahe.'
-                      : 'This notifies your synced family and the DRRM Admin Portal with your GPS location.',
-                  style: const TextStyle(fontSize: 13.5),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  isFil ? '1-Tap Sitwasyon:' : '1-Tap Quick Situation:',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.dangerRed,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: List.generate(presets.length, (i) {
-                    final isSel = selectedPreset == i;
-                    return ChoiceChip(
-                      showCheckmark: false,
-                      visualDensity: VisualDensity.compact,
-                      selected: isSel,
-                      selectedColor: AppTheme.dangerRed,
-                      label: Text(
-                        presets[i].label,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight:
-                              isSel ? FontWeight.w700 : FontWeight.w500,
-                          color: isSel ? Colors.white : null,
+        builder: (ctx, setDialogState) => Consumer<EmergencyProvider>(
+          builder: (ctx, em, _) {
+            final acc = em.gpsAccuracyMeters != null
+                ? ' (±${em.gpsAccuracyMeters!.round()}m)'
+                : '';
+            final gpsColor = em.hasLiveGps
+                ? AppTheme.safeGreen
+                : (em.isLocating
+                    ? AppTheme.primaryAccent
+                    : AppTheme.warningAmber);
+            final gpsLabel = em.hasLiveGps
+                ? (isFil
+                    ? 'Live GPS naka-lock$acc • ${em.userLat.toStringAsFixed(4)}, ${em.userLng.toStringAsFixed(4)}'
+                    : 'Live GPS locked$acc • ${em.userLat.toStringAsFixed(4)}, ${em.userLng.toStringAsFixed(4)}')
+                : (em.isLocating
+                    ? (isFil
+                        ? 'Kinukuha ang live GPS mo...'
+                        : 'Locking live GPS...')
+                    : (isFil
+                        ? 'Manila Ref (walang GPS) — I-tap para subukan ulit'
+                        : 'Manila Ref (GPS off) — Tap to retry live GPS'));
+
+            return AlertDialog(
+              title: Text(
+                isFil ? 'Magpadala ng Need Help Alert?' : 'Send Need Help Alert?',
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isFil
+                          ? 'Ipapaalam nito sa iyong pamilya at sa DRRM Portal ang iyong lokasyon at mensahe.'
+                          : 'This notifies your synced family and the DRRM Admin Portal with your GPS location.',
+                      style: const TextStyle(fontSize: 13.5),
+                    ),
+                    const SizedBox(height: 8),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: em.isLocating ? null : () => em.detectLiveGps(),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: gpsColor.withAlpha(24),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: gpsColor.withAlpha(95)),
+                        ),
+                        child: Row(
+                          children: [
+                            if (em.isLocating)
+                              SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: gpsColor,
+                                ),
+                              )
+                            else
+                              Icon(
+                                em.hasLiveGps
+                                    ? Icons.gps_fixed_rounded
+                                    : Icons.gps_not_fixed_rounded,
+                                size: 15,
+                                color: gpsColor,
+                              ),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                gpsLabel,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: gpsColor,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      onSelected: (_) {
-                        setDialogState(() {
-                          selectedPreset = i;
-                          noteCtrl.text = presets[i].text;
-                        });
-                      },
-                    );
-                  }),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: noteCtrl,
-                  maxLines: 2,
-                  onChanged: (_) {
-                    if (selectedPreset != null) {
-                      setDialogState(() => selectedPreset = null);
-                    }
-                  },
-                  decoration: InputDecoration(
-                    labelText: isFil ? 'Detalye / Mensahe' : 'Situation Note',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(isFil ? 'Kanselahin' : 'Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: AppTheme.dangerRed,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () async {
-                final msg = noteCtrl.text.trim();
-                Navigator.pop(ctx);
-                await monitoring.addSafetyCheckIn(
-                  'NEED ASSISTANCE',
-                  msg,
-                  latitude: emergency.userLat,
-                  longitude: emergency.userLng,
-                  authorName: auth.fullName ?? 'Family Member',
-                );
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      backgroundColor: AppTheme.dangerRed,
-                      content: Text(
-                        isFil
-                            ? 'Naipadala ang Need Help alert!'
-                            : 'Need Help alert logged with GPS!',
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      isFil ? '1-Tap Sitwasyon:' : '1-Tap Quick Situation:',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.dangerRed,
                       ),
                     ),
-                  );
-                }
-              },
-              child: Text(isFil ? 'Ipadala Ngayon' : 'Send Alert'),
-            ),
-          ],
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: List.generate(presets.length, (i) {
+                        final isSel = selectedPreset == i;
+                        return ChoiceChip(
+                          showCheckmark: false,
+                          visualDensity: VisualDensity.compact,
+                          selected: isSel,
+                          selectedColor: AppTheme.dangerRed,
+                          label: Text(
+                            presets[i].label,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight:
+                                  isSel ? FontWeight.w700 : FontWeight.w500,
+                              color: isSel ? Colors.white : null,
+                            ),
+                          ),
+                          onSelected: (_) {
+                            setDialogState(() {
+                              selectedPreset = i;
+                              noteCtrl.text = presets[i].text;
+                            });
+                          },
+                        );
+                      }),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: noteCtrl,
+                      maxLines: 2,
+                      onChanged: (_) {
+                        if (selectedPreset != null) {
+                          setDialogState(() => selectedPreset = null);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: isFil ? 'Detalye / Mensahe' : 'Situation Note',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(isFil ? 'Kanselahin' : 'Cancel'),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.dangerRed,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () async {
+                    final msg = noteCtrl.text.trim();
+                    final lat = em.userLat;
+                    final lng = em.userLng;
+                    final lockedGps = em.hasLiveGps;
+                    Navigator.pop(ctx);
+                    await monitoring.addSafetyCheckIn(
+                      'NEED ASSISTANCE',
+                      msg,
+                      latitude: lat,
+                      longitude: lng,
+                      authorName: auth.fullName ?? 'Family Member',
+                    );
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: AppTheme.dangerRed,
+                          content: Text(
+                            isFil
+                                ? (lockedGps
+                                    ? 'Naipadala ang Need Help alert gamit ang Live GPS!'
+                                    : 'Naipadala ang Need Help alert!')
+                                : (lockedGps
+                                    ? 'Need Help alert logged with Live GPS!'
+                                    : 'Need Help alert logged!'),
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  child: Text(isFil ? 'Ipadala Ngayon' : 'Send Alert'),
+                ),
+              ],
+            );
+          },
         ),
       ),
     ).then((_) {

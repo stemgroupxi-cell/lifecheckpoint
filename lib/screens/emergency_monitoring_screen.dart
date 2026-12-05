@@ -1469,136 +1469,210 @@ class EmergencyMonitoringScreen extends StatelessWidget {
             ];
     }
 
+    if (!emergency.hasLiveGps && !emergency.isLocating) {
+      emergency.detectLiveGps();
+    }
+
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setState) {
-          final presets = presetsFor(selectedStatus);
-          final accentColor = selectedStatus == 'NEED ASSISTANCE'
-              ? AppTheme.dangerRed
-              : (selectedStatus == 'EVACUATING'
-                  ? AppTheme.warningAmber
-                  : AppTheme.safeGreen);
-          return AlertDialog(
-            title: Text(
-              isFil ? 'Check-In ng Pamilya' : 'Family Safety Check-In',
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DropdownButtonFormField<String>(
-                    initialValue: selectedStatus,
-                    decoration: InputDecoration(
-                      labelText: isFil ? 'Kalagayan' : 'Status',
-                    ),
-                    items: [
-                      DropdownMenuItem(
-                        value: 'SAFE',
-                        child: Text(isFil ? 'Ligtas Kami' : "I'm Safe"),
+        builder: (context, setState) => Consumer<EmergencyProvider>(
+          builder: (context, em, _) {
+            final presets = presetsFor(selectedStatus);
+            final accentColor = selectedStatus == 'NEED ASSISTANCE'
+                ? AppTheme.dangerRed
+                : (selectedStatus == 'EVACUATING'
+                    ? AppTheme.warningAmber
+                    : AppTheme.safeGreen);
+            final acc = em.gpsAccuracyMeters != null
+                ? ' (±${em.gpsAccuracyMeters!.round()}m)'
+                : '';
+            final gpsColor = em.hasLiveGps
+                ? AppTheme.safeGreen
+                : (em.isLocating
+                    ? AppTheme.primaryAccent
+                    : AppTheme.warningAmber);
+            final gpsLabel = em.hasLiveGps
+                ? (isFil
+                    ? 'Live GPS naka-lock$acc • ${em.userLat.toStringAsFixed(4)}, ${em.userLng.toStringAsFixed(4)}'
+                    : 'Live GPS locked$acc • ${em.userLat.toStringAsFixed(4)}, ${em.userLng.toStringAsFixed(4)}')
+                : (em.isLocating
+                    ? (isFil
+                        ? 'Kinukuha ang live GPS mo...'
+                        : 'Locking live GPS...')
+                    : (isFil
+                        ? 'Manila Ref (walang GPS) — I-tap para subukan ulit'
+                        : 'Manila Ref (GPS off) — Tap to retry live GPS'));
+            return AlertDialog(
+              title: Text(
+                isFil ? 'Check-In ng Pamilya' : 'Family Safety Check-In',
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedStatus,
+                      decoration: InputDecoration(
+                        labelText: isFil ? 'Kalagayan' : 'Status',
                       ),
-                      DropdownMenuItem(
-                        value: 'EVACUATING',
-                        child: Text(
-                          isFil ? 'Lumilikas na sa Shelter' : 'Moving to Shelter',
+                      items: [
+                        DropdownMenuItem(
+                          value: 'SAFE',
+                          child: Text(isFil ? 'Ligtas Kami' : "I'm Safe"),
                         ),
-                      ),
-                      DropdownMenuItem(
-                        value: 'NEED ASSISTANCE',
-                        child: Text(
-                          isFil ? 'Kailangan ng Tulong' : 'Need Help / Supplies',
-                        ),
-                      ),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) {
-                        setState(() {
-                          selectedStatus = v;
-                          selectedPreset = null;
-                        });
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    isFil ? '1-Tap Sitwasyon:' : '1-Tap Quick Presets:',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: accentColor,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: List.generate(presets.length, (i) {
-                      final isSel = selectedPreset == i;
-                      return ChoiceChip(
-                        showCheckmark: false,
-                        visualDensity: VisualDensity.compact,
-                        selected: isSel,
-                        selectedColor: accentColor,
-                        label: Text(
-                          presets[i].label,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight:
-                                isSel ? FontWeight.w700 : FontWeight.w500,
-                            color: isSel ? Colors.white : null,
+                        DropdownMenuItem(
+                          value: 'EVACUATING',
+                          child: Text(
+                            isFil ? 'Lumilikas na sa Shelter' : 'Moving to Shelter',
                           ),
                         ),
-                        onSelected: (_) {
+                        DropdownMenuItem(
+                          value: 'NEED ASSISTANCE',
+                          child: Text(
+                            isFil ? 'Kailangan ng Tulong' : 'Need Help / Supplies',
+                          ),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
                           setState(() {
-                            selectedPreset = i;
-                            noteCtrl.text = presets[i].text;
+                            selectedStatus = v;
+                            selectedPreset = null;
                           });
-                        },
-                      );
-                    }),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: noteCtrl,
-                    maxLines: 2,
-                    onChanged: (_) {
-                      if (selectedPreset != null) {
-                        setState(() => selectedPreset = null);
-                      }
-                    },
-                    decoration: InputDecoration(
-                      labelText: isFil ? 'Mensahe (Opsyonal)' : 'Note (Optional)',
+                        }
+                      },
                     ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(isFil ? 'Kanselahin' : 'Cancel'),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: accentColor,
-                  foregroundColor: Colors.white,
+                    const SizedBox(height: 8),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: em.isLocating ? null : () => em.detectLiveGps(),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: gpsColor.withAlpha(24),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: gpsColor.withAlpha(95)),
+                        ),
+                        child: Row(
+                          children: [
+                            if (em.isLocating)
+                              SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: gpsColor,
+                                ),
+                              )
+                            else
+                              Icon(
+                                em.hasLiveGps
+                                    ? Icons.gps_fixed_rounded
+                                    : Icons.gps_not_fixed_rounded,
+                                size: 15,
+                                color: gpsColor,
+                              ),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                gpsLabel,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: gpsColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      isFil ? '1-Tap Sitwasyon:' : '1-Tap Quick Presets:',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: accentColor,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: List.generate(presets.length, (i) {
+                        final isSel = selectedPreset == i;
+                        return ChoiceChip(
+                          showCheckmark: false,
+                          visualDensity: VisualDensity.compact,
+                          selected: isSel,
+                          selectedColor: accentColor,
+                          label: Text(
+                            presets[i].label,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight:
+                                  isSel ? FontWeight.w700 : FontWeight.w500,
+                              color: isSel ? Colors.white : null,
+                            ),
+                          ),
+                          onSelected: (_) {
+                            setState(() {
+                              selectedPreset = i;
+                              noteCtrl.text = presets[i].text;
+                            });
+                          },
+                        );
+                      }),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: noteCtrl,
+                      maxLines: 2,
+                      onChanged: (_) {
+                        if (selectedPreset != null) {
+                          setState(() => selectedPreset = null);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: isFil ? 'Mensahe (Opsyonal)' : 'Note (Optional)',
+                      ),
+                    ),
+                  ],
                 ),
-                onPressed: () {
-                  mon.addSafetyCheckIn(
-                    selectedStatus,
-                    noteCtrl.text.trim(),
-                    latitude: emergency.userLat,
-                    longitude: emergency.userLng,
-                    authorName: auth.fullName ?? 'Family Member',
-                  );
-                  Navigator.pop(ctx);
-                },
-                child: Text(isFil ? 'I-save' : 'Save Check-In'),
               ),
-            ],
-          );
-        },
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(isFil ? 'Kanselahin' : 'Cancel'),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: accentColor,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () {
+                    mon.addSafetyCheckIn(
+                      selectedStatus,
+                      noteCtrl.text.trim(),
+                      latitude: em.userLat,
+                      longitude: em.userLng,
+                      authorName: auth.fullName ?? 'Family Member',
+                    );
+                    Navigator.pop(ctx);
+                  },
+                  child: Text(isFil ? 'I-save' : 'Save Check-In'),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     ).then((_) {
       Future.delayed(const Duration(milliseconds: 400), noteCtrl.dispose);
