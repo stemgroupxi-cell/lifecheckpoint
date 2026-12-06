@@ -256,14 +256,35 @@
       }
     };
 
-    window.__lcPlayAlertChime = function (isCritical) {
+    // Shared unlocked AudioContext (auto-unlocks on first user tap/click so live SOS sirens never get muted)
+    window.__lcSharedAudioCtx = null;
+    window.__lcEnsureAudioCtx = function () {
       try {
         var AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return;
-        var ctx = new AudioCtx();
-        if (ctx.state === 'suspended' && ctx.resume) {
-          ctx.resume().catch(function () {});
+        if (!AudioCtx) return null;
+        if (!window.__lcSharedAudioCtx || window.__lcSharedAudioCtx.state === 'closed') {
+          window.__lcSharedAudioCtx = new AudioCtx();
         }
+        if (window.__lcSharedAudioCtx.state === 'suspended' && window.__lcSharedAudioCtx.resume) {
+          window.__lcSharedAudioCtx.resume().catch(function () {});
+        }
+        return window.__lcSharedAudioCtx;
+      } catch (e) {
+        return null;
+      }
+    };
+    (function () {
+      function unlockAudio() {
+        window.__lcEnsureAudioCtx();
+      }
+      window.addEventListener('pointerdown', unlockAudio, { passive: true });
+      window.addEventListener('keydown', unlockAudio, { passive: true });
+    })();
+
+    window.__lcPlayAlertChime = function (isCritical) {
+      try {
+        var ctx = window.__lcEnsureAudioCtx();
+        if (!ctx) return;
         var notes = isCritical ? [988, 1318, 988] : [880, 1175];
         notes.forEach(function (freq, idx) {
           var osc = ctx.createOscillator();
@@ -272,17 +293,112 @@
           osc.type = 'sine';
           osc.frequency.value = freq;
           gain.gain.setValueAtTime(0.001, start);
-          gain.gain.exponentialRampToValueAtTime(0.16, start + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.2, start + 0.02);
           gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
           osc.connect(gain);
           gain.connect(ctx.destination);
           osc.start(start);
           osc.stop(start + 0.15);
         });
-        setTimeout(function () {
-          try { ctx.close(); } catch (_) {}
-        }, 700);
       } catch (e) {}
+    };
+
+    // Urgent sweeping dual-tone DRRM Admin SOS Dispatch Siren (Web Audio API)
+    window.__lcSirenNodes = null;
+    window.__lcSirenSweepTimer = null;
+    window.__lcSirenAutoStopTimer = null;
+
+    window.__lcStopAdminSiren = function () {
+      try {
+        if (window.__lcSirenSweepTimer) {
+          clearInterval(window.__lcSirenSweepTimer);
+          window.__lcSirenSweepTimer = null;
+        }
+        if (window.__lcSirenAutoStopTimer) {
+          clearTimeout(window.__lcSirenAutoStopTimer);
+          window.__lcSirenAutoStopTimer = null;
+        }
+        if (window.__lcSirenNodes) {
+          var n = window.__lcSirenNodes;
+          window.__lcSirenNodes = null;
+          var now = n.ctx.currentTime;
+          try {
+            n.gain.gain.cancelScheduledValues(now);
+            n.gain.gain.setTargetAtTime(0.0001, now, 0.02);
+          } catch (_) {}
+          setTimeout(function () {
+            try { n.osc1.stop(); } catch (_) {}
+            try { n.osc2.stop(); } catch (_) {}
+            try { n.osc1.disconnect(); } catch (_) {}
+            try { n.osc2.disconnect(); } catch (_) {}
+            try { n.filter.disconnect(); } catch (_) {}
+            try { n.gain.disconnect(); } catch (_) {}
+          }, 80);
+        }
+      } catch (e) {}
+    };
+
+    window.__lcStartAdminSiren = function (maxDurationMs) {
+      try {
+        window.__lcStopAdminSiren();
+        var ctx = window.__lcEnsureAudioCtx();
+        if (!ctx) return false;
+
+        var osc1 = ctx.createOscillator();
+        var osc2 = ctx.createOscillator();
+        var filter = ctx.createBiquadFilter();
+        var gain = ctx.createGain();
+
+        osc1.type = 'sawtooth';
+        osc2.type = 'triangle';
+        filter.type = 'lowpass';
+        filter.frequency.value = 2200;
+        filter.Q.value = 1.4;
+
+        osc1.frequency.value = 660;
+        osc2.frequency.value = 990;
+
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        gain.gain.setTargetAtTime(0.32, ctx.currentTime, 0.03);
+
+        osc1.connect(filter);
+        osc2.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc1.start();
+        osc2.start();
+
+        window.__lcSirenNodes = {
+          ctx: ctx,
+          osc1: osc1,
+          osc2: osc2,
+          filter: filter,
+          gain: gain,
+        };
+
+        var high = true;
+        function sweep() {
+          if (!window.__lcSirenNodes) return;
+          var t = ctx.currentTime;
+          osc1.frequency.cancelScheduledValues(t);
+          osc2.frequency.cancelScheduledValues(t);
+          osc1.frequency.exponentialRampToValueAtTime(high ? 1180 : 660, t + 0.38);
+          osc2.frequency.exponentialRampToValueAtTime(high ? 1480 : 880, t + 0.38);
+          high = !high;
+        }
+        sweep();
+        window.__lcSirenSweepTimer = setInterval(sweep, 420);
+
+        var capMs = typeof maxDurationMs === 'number' && maxDurationMs > 0 ? maxDurationMs : 45000;
+        window.__lcSirenAutoStopTimer = setTimeout(function () {
+          window.__lcStopAdminSiren();
+        }, capMs);
+
+        return true;
+      } catch (e) {
+        return false;
+      }
     };
 
     // 1-Tap Offline City of Manila OpenStreetMap Tile Pack (z12-z15 -> lifecheckpoint-map-tiles-v1)

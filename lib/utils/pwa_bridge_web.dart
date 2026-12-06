@@ -35,6 +35,12 @@ external bool _jsShowBrowserNotification(String title, String body, String tag);
 @JS('__lcPlayAlertChime')
 external void _jsPlayAlertChime(bool isCritical);
 
+@JS('__lcStartAdminSiren')
+external bool _jsStartAdminSiren(int maxDurationMs);
+
+@JS('__lcStopAdminSiren')
+external void _jsStopAdminSiren();
+
 @JS('__lcCountCachedMapTiles')
 external JSPromise<JSNumber> _jsCountCachedMapTiles();
 
@@ -195,6 +201,20 @@ bool showBrowserNotification({
 void playAlertChime({bool isCritical = false}) {
   try {
     _jsPlayAlertChime(isCritical);
+  } catch (_) {}
+}
+
+bool startAdminSosSiren({int maxDurationMs = 45000}) {
+  try {
+    return _jsStartAdminSiren(maxDurationMs);
+  } catch (_) {
+    return false;
+  }
+}
+
+void stopAdminSosSiren() {
+  try {
+    _jsStopAdminSiren();
   } catch (_) {}
 }
 

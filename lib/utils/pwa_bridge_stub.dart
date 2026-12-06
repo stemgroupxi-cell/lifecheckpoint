@@ -37,6 +37,10 @@ bool showBrowserNotification({
 
 void playAlertChime({bool isCritical = false}) {}
 
+bool startAdminSosSiren({int maxDurationMs = 45000}) => false;
+
+void stopAdminSosSiren() {}
+
 bool get supportsOfflineMapDownload => false;
 
 Future<int> getCachedMapTileCount() async => 0;

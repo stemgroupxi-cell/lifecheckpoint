@@ -71,6 +71,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   bool _isPostingAdvisory = false;
   bool _autoRefreshEnabled = true;
   bool _sosAlertSoundEnabled = true;
+  bool _sirenRinging = false;
+  String _sirenAlertSummary = '';
+  Timer? _sirenUiAutoClearTimer;
   int? _lastSeenPendingSosCount;
   bool _showTriageMap = true;
   bool _isPanningTriageMap = false;
@@ -213,6 +216,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     _disposeConnectivity?.call();
     _disposeVisibility?.call();
     _autoRefreshTimer?.cancel();
+    _sirenUiAutoClearTimer?.cancel();
+    stopAdminSosSiren();
     _tabController.dispose();
     _codeCtrl.dispose();
     _householdSearchCtrl.dispose();
@@ -250,6 +255,34 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     } else {
       _autoRefreshTimer?.cancel();
       _showSnack('Auto-refresh paused.');
+    }
+  }
+
+  void _triggerSosSiren(String summary, {int maxDurationMs = 45000}) {
+    _sirenUiAutoClearTimer?.cancel();
+    startAdminSosSiren(maxDurationMs: maxDurationMs);
+    if (mounted) {
+      setState(() {
+        _sirenRinging = true;
+        _sirenAlertSummary = summary;
+      });
+    }
+    _sirenUiAutoClearTimer = Timer(
+      Duration(milliseconds: maxDurationMs + 150),
+      () {
+        if (mounted && _sirenRinging) {
+          setState(() => _sirenRinging = false);
+        }
+      },
+    );
+  }
+
+  void _silenceSosSiren() {
+    _sirenUiAutoClearTimer?.cancel();
+    _sirenUiAutoClearTimer = null;
+    stopAdminSosSiren();
+    if (mounted && _sirenRinging) {
+      setState(() => _sirenRinging = false);
     }
   }
 
@@ -337,6 +370,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         final nextNeedHelp = nextCounts is Map
             ? ((nextCounts['checkinsNeedingHelp'] ?? 0) as num).toInt()
             : 0;
+        if (nextNeedHelp == 0 && _sirenRinging) {
+          _silenceSosSiren();
+        }
         if (_lastSeenPendingSosCount != null &&
             nextNeedHelp > _lastSeenPendingSosCount!) {
           final delta = nextNeedHelp - _lastSeenPendingSosCount!;
@@ -354,23 +390,28 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               }
             }
           }
+          final alertSummary = latestLabel.isNotEmpty
+              ? '$latestLabel needs urgent assistance!'
+              : '$delta new household SOS alert${delta == 1 ? '' : 's'} received!';
           if (_sosAlertSoundEnabled) {
-            playAlertChime(isCritical: true);
+            _triggerSosSiren(alertSummary);
           }
+          showBrowserNotification(
+            title: 'EMERGENCY SOS — LifeCheckpoint Admin',
+            body: alertSummary,
+            tag: 'lifecheckpoint-admin-sos',
+          );
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               backgroundColor: AppTheme.dangerRed,
               duration: const Duration(seconds: 7),
-              content: Text(
-                latestLabel.isNotEmpty
-                    ? 'NEW SOS ALERT: $latestLabel needs urgent assistance!'
-                    : '$delta new household SOS alert${delta == 1 ? '' : 's'} received!',
-              ),
+              content: Text('NEW SOS ALERT: $alertSummary'),
               action: SnackBarAction(
                 label: 'View SOS',
                 textColor: Colors.white,
                 onPressed: () {
                   if (!mounted) return;
+                  _silenceSosSiren();
                   setState(() => _checkinFilter = 'HELP');
                   _tabController.animateTo(2);
                 },
@@ -2809,25 +2850,83 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
           ],
         ),
         actions: [
-          IconButton(
-            icon: Icon(
-              _sosAlertSoundEnabled
-                  ? Icons.notifications_active_outlined
-                  : Icons.notifications_off_outlined,
-              color: _sosAlertSoundEnabled ? AppTheme.primaryAccent : subtleText,
-            ),
-            tooltip: _sosAlertSoundEnabled
-                ? 'New SOS Chime ON — Tap to Mute'
-                : 'New SOS Chime Muted — Tap to Enable',
-            onPressed: () {
-              setState(() => _sosAlertSoundEnabled = !_sosAlertSoundEnabled);
-              _showSnack(
+          if (_sirenRinging)
+            IconButton(
+              icon: const Icon(
+                Icons.volume_off_rounded,
+                color: AppTheme.dangerRed,
+              ),
+              tooltip: 'Silence Active SOS Siren',
+              onPressed: _silenceSosSiren,
+            )
+          else
+            PopupMenuButton<String>(
+              tooltip: _sosAlertSoundEnabled
+                  ? 'SOS Siren ON (Tap to Test or Mute)'
+                  : 'SOS Siren Muted (Tap to Enable)',
+              icon: Icon(
                 _sosAlertSoundEnabled
-                    ? 'Dispatcher SOS alert chime enabled.'
-                    : 'Dispatcher SOS alert chime muted.',
-              );
-            },
-          ),
+                    ? Icons.notifications_active_outlined
+                    : Icons.notifications_off_outlined,
+                color:
+                    _sosAlertSoundEnabled ? AppTheme.primaryAccent : subtleText,
+              ),
+              onSelected: (choice) {
+                if (choice == 'toggle') {
+                  setState(
+                    () => _sosAlertSoundEnabled = !_sosAlertSoundEnabled,
+                  );
+                  if (!_sosAlertSoundEnabled) {
+                    _silenceSosSiren();
+                  }
+                  _showSnack(
+                    _sosAlertSoundEnabled
+                        ? 'Emergency SOS dispatch siren enabled.'
+                        : 'Emergency SOS dispatch siren muted.',
+                  );
+                } else if (choice == 'test') {
+                  _triggerSosSiren(
+                    'Siren speaker check (auto-stops in 2.5s)',
+                    maxDurationMs: 2500,
+                  );
+                }
+              },
+              itemBuilder: (ctx) => [
+                PopupMenuItem<String>(
+                  value: 'toggle',
+                  child: Row(
+                    children: [
+                      Icon(
+                        _sosAlertSoundEnabled
+                            ? Icons.notifications_off_outlined
+                            : Icons.notifications_active_outlined,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _sosAlertSoundEnabled
+                            ? 'Mute Auto SOS Siren'
+                            : 'Enable Auto SOS Siren',
+                      ),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem<String>(
+                  value: 'test',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.campaign_rounded,
+                        size: 18,
+                        color: AppTheme.dangerRed,
+                      ),
+                      SizedBox(width: 8),
+                      Text('Test Emergency Siren (2.5s)'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           IconButton(
             icon: Icon(
               _autoRefreshEnabled
@@ -2876,6 +2975,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                       ),
                       onPressed: () async {
                         _autoRefreshTimer?.cancel();
+                        _silenceSosSiren();
                         await _clearCachedAdminSnapshot();
                         await auth.logout();
                         if (!context.mounted) return;
@@ -2893,6 +2993,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     tooltip: 'Sign Out of Admin Account',
                     onPressed: () async {
                       _autoRefreshTimer?.cancel();
+                      _silenceSosSiren();
                       await _clearCachedAdminSnapshot();
                       await auth.logout();
                       if (!context.mounted) return;
@@ -2907,6 +3008,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               tooltip: 'Lock Admin Portal',
               onPressed: () {
                 _autoRefreshTimer?.cancel();
+                _silenceSosSiren();
                 _clearCachedAdminSnapshot();
                 setState(() {
                   _unlocked = false;
@@ -3097,6 +3199,96 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 )
               : Column(
                   children: [
+                    if (_sirenRinging)
+                      Container(
+                        width: double.infinity,
+                        color: AppTheme.dangerRed,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          alignment: WrapAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.crisis_alert_rounded,
+                                  size: 19,
+                                  color: Colors.white,
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    'EMERGENCY SOS SIREN — $_sirenAlertSummary',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                OutlinedButton(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: Colors.white,
+                                    side: const BorderSide(
+                                      color: Colors.white70,
+                                    ),
+                                    minimumSize: const Size(0, 30),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    _silenceSosSiren();
+                                    setState(() => _checkinFilter = 'HELP');
+                                    _tabController.animateTo(2);
+                                  },
+                                  child: const Text(
+                                    'View SOS',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                FilledButton.icon(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.white,
+                                    foregroundColor: AppTheme.dangerRed,
+                                    minimumSize: const Size(0, 30),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.volume_off_rounded,
+                                    size: 15,
+                                  ),
+                                  label: const Text(
+                                    'Silence',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  onPressed: _silenceSosSiren,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                     if (!_isOnline || _showingCachedSnapshot)
                       Container(
                         width: double.infinity,
