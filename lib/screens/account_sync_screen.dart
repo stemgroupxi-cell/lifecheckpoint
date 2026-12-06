@@ -1323,7 +1323,7 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
             Text(
               isFil
                   ? 'Opsyonal: Gamitin ang app nang offline kahit walang account, o mag-sign in para maibahagi ang Go-Bag checklist at safety check-ins sa buong pamilya.'
-                  : 'Optional: Use LifeCheckpoint offline without an account, or sign in with your family or admin account to sync across devices.',
+                  : 'Optional: Use LifeCheckpoint offline without an account, or sign in with your family account to sync across devices.',
               style: TextStyle(fontSize: 13.5, color: subtleText, height: 1.4),
             ),
             const SizedBox(height: 14),
