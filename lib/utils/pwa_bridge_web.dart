@@ -70,6 +70,14 @@ bool isDeviceOnline() {
   }
 }
 
+bool isDocumentVisible() {
+  try {
+    return web.document.visibilityState != 'hidden';
+  } catch (_) {
+    return true;
+  }
+}
+
 void Function() listenConnectivity(void Function(bool isOnline) onChanged) {
   try {
     final onOnline = ((web.Event _) => onChanged(true)).toJS;
@@ -79,6 +87,23 @@ void Function() listenConnectivity(void Function(bool isOnline) onChanged) {
     return () {
       web.window.removeEventListener('online', onOnline);
       web.window.removeEventListener('offline', onOffline);
+    };
+  } catch (_) {
+    return () {};
+  }
+}
+
+void Function() listenVisibility(void Function(bool isVisible) onChanged) {
+  try {
+    final onVis = ((web.Event _) {
+      onChanged(web.document.visibilityState != 'hidden');
+    }).toJS;
+    final onFocus = ((web.Event _) => onChanged(true)).toJS;
+    web.document.addEventListener('visibilitychange', onVis);
+    web.window.addEventListener('focus', onFocus);
+    return () {
+      web.document.removeEventListener('visibilitychange', onVis);
+      web.window.removeEventListener('focus', onFocus);
     };
   } catch (_) {
     return () {};

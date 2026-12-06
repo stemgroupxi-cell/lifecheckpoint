@@ -278,8 +278,8 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                                       ? 'Offline • Walang naka-save na abiso${mon.lastUpdated != null ? ' ($cachedAge)' : ''}. Mag-online para mag-update.'
                                       : 'Offline • Showing last saved advisories${mon.lastUpdated != null ? ' ($cachedAge)' : ''}. Reconnect to refresh.')
                                   : (isFil
-                                      ? 'Live auto-check (30s) • Walang kasalukuyang babala sa Maynila.'
-                                      : 'Live auto-check (30s) • No active Manila advisories right now.'),
+                                      ? 'Live auto-check (10s) • Walang kasalukuyang babala sa Maynila.'
+                                      : 'Live auto-check (10s) • No active Manila advisories right now.'),
                               style: TextStyle(fontSize: 12.5, color: subtleText),
                             ),
                           ],
@@ -342,17 +342,17 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                                 ? (mon.webPushActive
                                     ? (isFil
                                         ? 'Background Web Push aktibo — makakatanggap ng abiso kahit sarado ang tab.'
-                                        : 'Background Web Push + 30s live check active even when the tab is closed.')
+                                        : 'Background Web Push + 10s live check active even when the tab is closed.')
                                     : (isFil
-                                        ? 'Kusang magpapaalala at tutunog kapag may bagong abiso (30s).'
-                                        : 'Auto-notifies with alert chime when Manila DRRMO posts (30s).'))
+                                        ? 'Kusang magpapaalala at tutunog kapag may bagong abiso (10s).'
+                                        : 'Auto-notifies with alert chime when Manila DRRMO posts (10s).'))
                                 : (mon.browserNotificationsSupported
                                     ? (isFil
                                         ? 'I-on para makatanggap ng Background Web Push alert kahit sarado ang app.'
                                         : 'Enable background push alerts for Manila DRRMO advisories even when closed.')
                                     : (isFil
-                                        ? 'Aktibo ang in-app live alerts kada 30 segundo habang bukas ang app.'
-                                        : 'In-app live alerts active every 30s while the app is open.')),
+                                        ? 'Aktibo ang in-app live alerts kada 10 segundo habang bukas ang app.'
+                                        : 'In-app live alerts active every 10s while the app is open.')),
                             style: TextStyle(fontSize: 11.5, color: subtleText),
                           ),
                         ],

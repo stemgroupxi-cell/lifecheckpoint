@@ -1,6 +1,12 @@
 bool isDeviceOnline() => true;
 
+bool isDocumentVisible() => true;
+
 void Function() listenConnectivity(void Function(bool isOnline) onChanged) {
+  return () {};
+}
+
+void Function() listenVisibility(void Function(bool isVisible) onChanged) {
   return () {};
 }
 

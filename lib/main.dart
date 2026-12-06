@@ -71,6 +71,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   bool _syncWired = false;
   bool _isOnline = true;
   void Function()? _disposeConnectivity;
+  void Function()? _disposeVisibility;
+  DateTime? _lastFocusRefreshAt;
 
   @override
   void initState() {
@@ -109,6 +111,22 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           ),
         );
       }
+    });
+    _disposeVisibility = listenVisibility((visible) {
+      if (!mounted || !visible || !isDeviceOnline()) return;
+      final now = DateTime.now();
+      if (_lastFocusRefreshAt != null &&
+          now.difference(_lastFocusRefreshAt!).inSeconds < 4) {
+        return;
+      }
+      _lastFocusRefreshAt = now;
+      final auth = context.read<AuthProvider>();
+      if (auth.isAdmin) return;
+      final monitoring = context.read<MonitoringProvider>();
+      final emergency = context.read<EmergencyProvider>();
+      monitoring.refreshAdvisoriesOnly(notify: true, detectNew: true);
+      monitoring.refreshFloodCorridors(notify: true);
+      emergency.refreshPublicShelters();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _syncWired) return;
@@ -207,6 +225,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   @override
   void dispose() {
     _disposeConnectivity?.call();
+    _disposeVisibility?.call();
     super.dispose();
   }
 

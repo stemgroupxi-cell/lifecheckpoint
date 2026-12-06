@@ -398,10 +398,15 @@ class MonitoringProvider extends ChangeNotifier {
 
   void startAdvisoryPolling({bool Function()? shouldPoll}) {
     _advisoryPollTimer?.cancel();
-    _advisoryPollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (_isPollingAdvisories) return;
+    _advisoryPollTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!isDocumentVisible() || !isDeviceOnline()) return;
       if (shouldPoll != null && !shouldPoll()) return;
-      refreshAdvisoriesOnly(notify: true, detectNew: true);
+      if (!_isPollingAdvisories) {
+        refreshAdvisoriesOnly(notify: true, detectNew: true);
+      }
+      if (!_isRefreshingCorridors) {
+        refreshFloodCorridors(notify: true);
+      }
     });
   }
 

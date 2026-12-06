@@ -99,6 +99,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   bool _isOnline = true;
   bool _showingCachedSnapshot = false;
   void Function()? _disposeConnectivity;
+  void Function()? _disposeVisibility;
+  DateTime? _lastFocusRefreshAt;
   bool _showDiagnostics = false;
   bool _pwaCacheActive = false;
   String _pwaCacheVersion = '';
@@ -175,6 +177,24 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
         _showSnack('Back online — refreshing live DRRM portal data!');
       }
     });
+    _disposeVisibility = listenVisibility((visible) {
+      if (!mounted ||
+          !visible ||
+          !_unlocked ||
+          !_autoRefreshEnabled ||
+          _isLoading ||
+          _isOverviewInFlight ||
+          !isDeviceOnline()) {
+        return;
+      }
+      final now = DateTime.now();
+      if (_lastFocusRefreshAt != null &&
+          now.difference(_lastFocusRefreshAt!).inSeconds < 2) {
+        return;
+      }
+      _lastFocusRefreshAt = now;
+      _loadOverview(silent: true);
+    });
     _refreshPwaCacheStatus();
     final auth = context.read<AuthProvider>();
     if (auth.isAdmin) {
@@ -191,6 +211,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   @override
   void dispose() {
     _disposeConnectivity?.call();
+    _disposeVisibility?.call();
     _autoRefreshTimer?.cancel();
     _tabController.dispose();
     _codeCtrl.dispose();
@@ -207,12 +228,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   void _startAutoRefresh() {
     _autoRefreshTimer?.cancel();
     if (!_autoRefreshEnabled || !_unlocked) return;
-    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (mounted &&
           _unlocked &&
           !_isLoading &&
           !_isOverviewInFlight &&
-          isDeviceOnline()) {
+          isDeviceOnline() &&
+          isDocumentVisible()) {
         _loadOverview(silent: true);
       }
     });
@@ -224,7 +246,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     });
     if (_autoRefreshEnabled) {
       _startAutoRefresh();
-      _showSnack('Live auto-refresh enabled (every 30s).');
+      _showSnack('Live auto-refresh enabled (every 5s).');
     } else {
       _autoRefreshTimer?.cancel();
       _showSnack('Auto-refresh paused.');
@@ -2773,7 +2795,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   ),
                   if (_lastFetchedAt != null)
                     Text(
-                      '${auth.isAdmin && (auth.fullName ?? '').isNotEmpty ? '${auth.fullName} • ' : ''}Updated ${DateFormat('h:mm:ss a').format(_lastFetchedAt!)} • ${_autoRefreshEnabled ? 'Auto-sync 30s' : 'Manual'}',
+                      '${auth.isAdmin && (auth.fullName ?? '').isNotEmpty ? '${auth.fullName} • ' : ''}Updated ${DateFormat('h:mm:ss a').format(_lastFetchedAt!)} • ${_autoRefreshEnabled ? 'Live 5s' : 'Manual'}',
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 11.5,
@@ -2814,7 +2836,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               color: _autoRefreshEnabled ? AppTheme.safeGreen : subtleText,
             ),
             tooltip: _autoRefreshEnabled
-                ? 'Auto-Refresh ON (30s) — Tap to Pause'
+                ? 'Live Auto-Refresh ON (5s) — Tap to Pause'
                 : 'Auto-Refresh OFF — Tap to Enable',
             onPressed: _toggleAutoRefresh,
           ),
@@ -4371,7 +4393,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     Text(
                       pendingHelpCount > 0
                           ? '$pendingHelpCount pending SOS alert${pendingHelpCount == 1 ? '' : 's'} needing DRRM dispatch'
-                          : 'All incoming check-ins reviewed • ${_autoRefreshEnabled ? 'Live 30s sync' : 'Manual refresh'}',
+                          : 'All incoming check-ins reviewed • ${_autoRefreshEnabled ? 'Live 5s sync' : 'Manual refresh'}',
                       style: TextStyle(
                         fontSize: 12.5,
                         color: pendingHelpCount > 0
@@ -4812,12 +4834,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     bool isWithinMetroManila(double lat, double lng) =>
         lat >= 14.35 && lat <= 14.85 && lng >= 120.80 && lng <= 121.20;
     LatLng initialFocus = manilaCenter;
+    int offManilaAlertCount = 0;
     for (final c in activeAlertPins) {
       final lat = (c['latitude'] as num).toDouble();
       final lng = (c['longitude'] as num).toDouble();
       if (isWithinMetroManila(lat, lng)) {
-        initialFocus = LatLng(lat, lng);
-        break;
+        if (initialFocus == manilaCenter) {
+          initialFocus = LatLng(lat, lng);
+        }
+      } else {
+        offManilaAlertCount++;
       }
     }
 
@@ -5155,6 +5181,49 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         ),
                       ),
                     ),
+                    // Bottom-left prompt if an active SOS/Evac pin is outside Metro Manila
+                    if (offManilaAlertCount > 0)
+                      Positioned(
+                        bottom: 8,
+                        left: 8,
+                        child: Material(
+                          color: (sosPins.isNotEmpty
+                                  ? AppTheme.dangerRed
+                                  : AppTheme.warningAmber)
+                              .withAlpha(242),
+                          elevation: 3,
+                          borderRadius: BorderRadius.circular(99),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(99),
+                            onTap: jumpToNextActivePin,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.my_location_rounded,
+                                    size: 13,
+                                    color: Colors.white,
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '$offManilaAlertCount active ${sosPins.isNotEmpty ? 'SOS' : 'pin'}${offManilaAlertCount == 1 ? '' : 's'} outside Manila • Jump',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     // Top-right map zoom + recenter controls
                     Positioned(
                       top: 8,

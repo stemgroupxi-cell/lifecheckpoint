@@ -870,7 +870,7 @@ export async function handleApiRequest(
           : typeof body.recoveryCode === 'string'
             ? body.recoveryCode
             : '';
-      const code = rawCode.trim();
+      const code = rawCode.replace(/[\s-]+/g, '');
       const newPassword =
         typeof body.newPassword === 'string' ? body.newPassword : '';
 

@@ -2154,15 +2154,56 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                       const SizedBox(height: 12),
                       TextField(
                         controller: codeCtrl,
-                        keyboardType: TextInputType.number,
-                        maxLength: 6,
+                        keyboardType: TextInputType.text,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        autofillHints: const [AutofillHints.oneTimeCode],
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(6),
+                        ],
+                        onChanged: (_) {
+                          if (errorMsg != null) {
+                            setDialogState(() => errorMsg = null);
+                          }
+                        },
                         decoration: InputDecoration(
-                          counterText: '',
                           labelText: isFil
                               ? '6-Digit Code mula sa Email *'
                               : '6-Digit Email Code *',
                           hintText: 'e.g. 482915',
                           prefixIcon: const Icon(Icons.pin_outlined, size: 19),
+                          suffixIcon: IconButton(
+                            icon: const Icon(
+                              Icons.content_paste_rounded,
+                              size: 19,
+                            ),
+                            tooltip:
+                                isFil ? 'I-paste ang 6-Digit Code' : 'Paste Code',
+                            onPressed: () async {
+                              try {
+                                final clip = await Clipboard.getData(
+                                  Clipboard.kTextPlain,
+                                );
+                                final digits = (clip?.text ?? '')
+                                    .replaceAll(RegExp(r'\D'), '');
+                                if (digits.isNotEmpty) {
+                                  final six = digits.length > 6
+                                      ? digits.substring(0, 6)
+                                      : digits;
+                                  codeCtrl.value = TextEditingValue(
+                                    text: six,
+                                    selection: TextSelection.collapsed(
+                                      offset: six.length,
+                                    ),
+                                  );
+                                  if (ctx.mounted && errorMsg != null) {
+                                    setDialogState(() => errorMsg = null);
+                                  }
+                                }
+                              } catch (_) {}
+                            },
+                          ),
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -2227,7 +2268,10 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                       ? null
                       : () async {
                           final email = emailCtrl.text.trim();
-                          final code = codeCtrl.text.trim();
+                          final code = codeCtrl.text.replaceAll(
+                            RegExp(r'\D'),
+                            '',
+                          );
                           final np = newPassCtrl.text;
                           final cp = confirmPassCtrl.text;
 
