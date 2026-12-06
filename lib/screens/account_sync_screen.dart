@@ -450,6 +450,7 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
       return;
     }
 
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _isSubmitting = true);
     final res = _isRegisterMode
         ? await auth.register(

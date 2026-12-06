@@ -5,7 +5,7 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="description" content="LifeCheckpoint — City of Manila Emergency Monitoring & Disaster Preparedness PWA">
   <meta name="theme-color" content="#FFFFFF">
 
@@ -30,6 +30,14 @@
       background: #FFFFFF;
       overscroll-behavior: none;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+    body {
+      position: fixed;
+      inset: 0;
+    }
+    /* Prevent iOS Safari auto-zoom when focusing Flutter Web text inputs */
+    input, textarea, select {
+      font-size: 16px !important;
     }
     #lc-splash {
       position: fixed;
@@ -130,6 +138,34 @@
       window.__lcDeferredPrompt = null;
       return !!(choice && choice.outcome === 'accepted');
     };
+
+    // Prevent iOS Safari / standalone PWA from staying scrolled or shifted after keyboard closes
+    (function () {
+      function resetIosViewportScroll() {
+        var active = document.activeElement;
+        var isInput =
+          active &&
+          (active.tagName === 'INPUT' ||
+            active.tagName === 'TEXTAREA' ||
+            active.isContentEditable);
+        if (!isInput && (window.scrollX !== 0 || window.scrollY !== 0)) {
+          window.scrollTo(0, 0);
+        }
+      }
+      window.addEventListener(
+        'focusout',
+        function () {
+          setTimeout(resetIosViewportScroll, 80);
+          setTimeout(resetIosViewportScroll, 320);
+        },
+        true
+      );
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', function () {
+          setTimeout(resetIosViewportScroll, 80);
+        });
+      }
+    })();
 
     // Offline 3.1kHz emergency rescue whistle via Web Audio API
     window.__lcWhistleCtx = null;
