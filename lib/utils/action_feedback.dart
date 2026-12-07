@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../providers/emergency_provider.dart';
 import '../providers/settings_provider.dart';
 import 'app_theme.dart';
@@ -24,14 +25,14 @@ class ActionFeedback {
       if (!context.mounted) return;
       _showFallbackDialog(
         context: context,
-        title: isFil ? 'Tawagan: $label' : 'Dial $label',
-        detailLabel: isFil ? 'Numero ng Hotline' : 'Hotline Number',
+        title: isFil ? 'Tawagan: $label' : 'Call $label',
+        detailLabel: isFil ? 'Numero ng Telepono' : 'Contact Number',
         valueToCopy: phoneNumber,
         explanation: isFil
-            ? 'Sa laptop/PC, kopyahin ang numero o i-dial gamit ang iyong telepono:'
-            : 'On desktop browsers, copy the hotline number to dial from your phone or try opening your call app:',
+            ? 'Para tumawag diretso mula sa laptop, i-connect ang telepono sa Windows Phone Link (i-set bilang default TEL app) o macOS Continuity — o kopyahin ang numero:'
+            : 'To call directly from this laptop, pair your phone with Windows Phone Link (default TEL app) or macOS Continuity — or copy the number to dial:',
         isFil: isFil,
-        retryActionLabel: isFil ? 'Buksan ang Call App' : 'Open Call App',
+        retryActionLabel: isFil ? 'Phone Link / Call App' : 'Phone Link / Call App',
         onRetryLaunch: () => emergency.makePhoneCall(phoneNumber),
       );
       return;
@@ -63,18 +64,38 @@ class ActionFeedback {
       if (!context.mounted) return;
       _showFallbackDialog(
         context: context,
-        title: isFil ? 'Emergency SMS Text' : 'Emergency SMS Text',
+        title: isFil ? 'Emergency SMS ($phoneNumber)' : 'Send SMS ($phoneNumber)',
         detailLabel: isFil ? 'Padadalhan: $phoneNumber' : 'Recipient: $phoneNumber',
         valueToCopy: message,
         explanation: isFil
-            ? 'Sa laptop/PC, kopyahin ang emergency message sa ibaba para ipadala sa SMS, Messenger, o Viber:'
-            : 'On desktop browsers, copy the emergency GPS message below to send via SMS, Messenger, or Viber:',
+            ? 'Mag-text mula sa laptop gamit ang Windows Phone Link / SMS App, o buksan ang Google Messages Web (awtomatikong kokopyahin ang mensahe):'
+            : 'Send from your laptop via Windows Phone Link / SMS App, or open Google Messages Web (automatically copies the message below):',
         isFil: isFil,
-        retryActionLabel: isFil ? 'Buksan ang SMS App' : 'Open SMS App',
+        retryActionLabel: isFil ? 'Phone Link / SMS App' : 'Phone Link / SMS App',
         onRetryLaunch: () => emergency.sendEmergencySms(
           phoneNumber: phoneNumber,
           message: message,
         ),
+        secondaryActionLabel: isFil ? 'Messages Web' : 'Messages Web',
+        onSecondaryAction: () async {
+          await Clipboard.setData(ClipboardData(text: message));
+          final webUri = Uri.parse('https://messages.google.com/web');
+          try {
+            await launchUrl(webUri, mode: LaunchMode.externalApplication);
+          } catch (_) {}
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                backgroundColor: AppTheme.safeGreen,
+                content: Text(
+                  isFil
+                      ? 'Nakopya ang mensahe! I-paste at ipadala kay $phoneNumber sa Google Messages Web.'
+                      : 'Message copied! Paste & send to $phoneNumber in Google Messages Web.',
+                ),
+              ),
+            );
+          }
+        },
       );
       return;
     }
@@ -138,6 +159,8 @@ class ActionFeedback {
     required bool isFil,
     String? retryActionLabel,
     Future<bool> Function()? onRetryLaunch,
+    String? secondaryActionLabel,
+    Future<void> Function()? onSecondaryAction,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bodyColor = isDark ? Colors.white70 : AppTheme.mutedSlate;
@@ -152,55 +175,70 @@ class ActionFeedback {
           title,
           style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              explanation,
-              style: TextStyle(fontSize: 13, color: bodyColor, height: 1.4),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              detailLabel,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: bodyColor,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: boxBg,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: boxBorder),
-              ),
-              child: SelectableText(
-                valueToCopy,
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 14,
-                  color: valueColor,
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  explanation,
+                  style: TextStyle(fontSize: 13, color: bodyColor, height: 1.4),
                 ),
-              ),
+                const SizedBox(height: 12),
+                Text(
+                  detailLabel,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: bodyColor,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: boxBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: boxBorder),
+                  ),
+                  child: SelectableText(
+                    valueToCopy,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: valueColor,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: Text(isFil ? 'Isara' : 'Close'),
           ),
+          if (secondaryActionLabel != null && onSecondaryAction != null)
+            OutlinedButton.icon(
+              icon: const Icon(Icons.open_in_new_rounded, size: 15),
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await onSecondaryAction();
+              },
+              label: Text(secondaryActionLabel),
+            ),
           if (retryActionLabel != null && onRetryLaunch != null)
-            OutlinedButton(
+            OutlinedButton.icon(
+              icon: const Icon(Icons.phonelink_ring_rounded, size: 15),
               onPressed: () async {
                 Navigator.pop(ctx);
                 await onRetryLaunch();
               },
-              child: Text(retryActionLabel),
+              label: Text(retryActionLabel),
             ),
           FilledButton.icon(
             icon: const Icon(Icons.copy_rounded, size: 16),
