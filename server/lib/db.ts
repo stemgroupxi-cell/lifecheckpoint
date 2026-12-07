@@ -117,7 +117,13 @@ export async function ensureSchema(): Promise<SqlClient> {
               WHERE table_schema = 'public'
                 AND table_name = 'safety_checkins'
                 AND column_name = 'dispatch_reply'
-            ) AS has_checkin_dispatch_cols
+            ) AS has_checkin_dispatch_cols,
+            EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'users'
+                AND column_name = 'phone_number'
+            ) AS has_user_phone_col
         `;
 
         const c0 = fastCheck[0];
@@ -130,7 +136,8 @@ export async function ensureSchema(): Promise<SqlClient> {
           c0?.has_auth_hardening_cols &&
           c0?.has_occupancy_col &&
           c0?.has_eval_role_col &&
-          c0?.has_checkin_dispatch_cols,
+          c0?.has_checkin_dispatch_cols &&
+          c0?.has_user_phone_col,
         );
 
         if (!allReady) {
@@ -168,7 +175,13 @@ export async function ensureSchema(): Promise<SqlClient> {
                   WHERE table_schema = 'public'
                     AND table_name = 'safety_checkins'
                     AND column_name = 'dispatch_reply'
-                ) AS has_checkin_dispatch_cols
+                ) AS has_checkin_dispatch_cols,
+                EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'users'
+                    AND column_name = 'phone_number'
+                ) AS has_user_phone_col
             `;
             if (!check[0]?.ready) {
               await runBootstrap(q);
@@ -180,7 +193,8 @@ export async function ensureSchema(): Promise<SqlClient> {
                     ADD COLUMN IF NOT EXISTS password_reset_expires_at TIMESTAMPTZ NULL,
                     ADD COLUMN IF NOT EXISTS password_reset_attempts INTEGER NOT NULL DEFAULT 0,
                     ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ NULL,
-                    ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1
+                    ADD COLUMN IF NOT EXISTS phone_number TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1
                 `;
               }
               if (!check[0]?.has_occupancy_col) {
@@ -202,6 +216,12 @@ export async function ensureSchema(): Promise<SqlClient> {
                     ADD COLUMN IF NOT EXISTS dispatch_reply TEXT NOT NULL DEFAULT '',
                     ADD COLUMN IF NOT EXISTS dispatch_replied_at TIMESTAMPTZ NULL,
                     ADD COLUMN IF NOT EXISTS dispatch_replied_by TEXT NULL
+                `;
+              }
+              if (!check[0]?.has_user_phone_col) {
+                await q`
+                  ALTER TABLE users
+                    ADD COLUMN IF NOT EXISTS phone_number TEXT NOT NULL DEFAULT ''
                 `;
               }
               if (!check[0]?.has_push_tables) {
@@ -381,6 +401,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
       full_name TEXT NOT NULL,
+      phone_number TEXT NOT NULL DEFAULT '',
       role TEXT NOT NULL DEFAULT 'household' CHECK (role IN ('household', 'admin')),
       household_id UUID REFERENCES households(id) ON DELETE SET NULL,
       password_reset_code_hash TEXT NULL,
@@ -398,6 +419,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
       ADD COLUMN IF NOT EXISTS password_reset_expires_at TIMESTAMPTZ NULL,
       ADD COLUMN IF NOT EXISTS password_reset_attempts INTEGER NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS password_reset_sent_at TIMESTAMPTZ NULL,
+      ADD COLUMN IF NOT EXISTS phone_number TEXT NOT NULL DEFAULT '',
       ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1
   `;
 

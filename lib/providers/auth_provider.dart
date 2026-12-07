@@ -17,6 +17,7 @@ class AuthProvider extends ChangeNotifier {
   String? _userId;
   String? _email;
   String? _fullName;
+  String? _phoneNumber;
   String _role = 'household';
   String? _householdId;
   String? _householdName;
@@ -55,6 +56,7 @@ class AuthProvider extends ChangeNotifier {
   String? get userId => _userId;
   String? get email => _email;
   String? get fullName => _fullName;
+  String? get phoneNumber => _phoneNumber;
   String get role => _role;
   String? get householdId => _householdId;
   String? get householdName => _householdName;
@@ -105,6 +107,7 @@ class AuthProvider extends ChangeNotifier {
         _userId = map['userId'] as String?;
         _email = map['email'] as String?;
         _fullName = map['fullName'] as String?;
+        _phoneNumber = map['phoneNumber'] as String?;
         _role = (map['role'] ?? 'household').toString();
         _householdId = map['householdId'] as String?;
         _householdName = map['householdName'] as String?;
@@ -138,6 +141,7 @@ class AuthProvider extends ChangeNotifier {
     required String email,
     required String password,
     required String fullName,
+    String phoneNumber = '',
     String householdName = '',
     String inviteCode = '',
     String adminCode = '',
@@ -149,6 +153,7 @@ class AuthProvider extends ChangeNotifier {
         'email': email.trim(),
         'password': password,
         'fullName': fullName.trim(),
+        if (phoneNumber.trim().isNotEmpty) 'phoneNumber': phoneNumber.trim(),
         if (householdName.trim().isNotEmpty) 'householdName': householdName.trim(),
         if (inviteCode.trim().isNotEmpty) 'inviteCode': inviteCode.trim().toUpperCase(),
         if (adminCode.trim().isNotEmpty) 'adminCode': adminCode.trim(),
@@ -242,6 +247,7 @@ class AuthProvider extends ChangeNotifier {
     _userId = null;
     _email = null;
     _fullName = null;
+    _phoneNumber = null;
     _role = 'household';
     _householdId = null;
     _householdName = null;
@@ -1082,6 +1088,31 @@ class AuthProvider extends ChangeNotifier {
     );
   }
 
+  Future<({bool ok, String? error})> updatePhoneNumber(
+    String phoneNumber,
+  ) async {
+    if (!isAuthenticated) {
+      return (ok: false, error: 'Sign in first to update your contact number.');
+    }
+    final res = await _api.request(
+      'PATCH',
+      '/auth/profile',
+      token: _token,
+      body: {'phoneNumber': phoneNumber.trim()},
+    );
+    if (res.ok && res.data?['user'] is Map) {
+      final user = Map<String, dynamic>.from(res.data!['user'] as Map);
+      _phoneNumber = (user['phoneNumber'] ?? phoneNumber.trim()).toString();
+      await _persistSession();
+      notifyListeners();
+      return (ok: true, error: null);
+    }
+    return (
+      ok: false,
+      error: res.error ?? 'Could not save your contact number.',
+    );
+  }
+
   Future<({bool ok, String? error})> changePassword({
     required String currentPassword,
     required String newPassword,
@@ -1158,6 +1189,7 @@ class AuthProvider extends ChangeNotifier {
       _userId = user['id']?.toString();
       _email = user['email']?.toString();
       _fullName = user['fullName']?.toString();
+      _phoneNumber = user['phoneNumber']?.toString();
       _role = (user['role'] ?? 'household').toString();
     }
     if (hh != null) {
@@ -1179,6 +1211,7 @@ class AuthProvider extends ChangeNotifier {
           'userId': _userId,
           'email': _email,
           'fullName': _fullName,
+          'phoneNumber': _phoneNumber,
           'role': _role,
           'householdId': _householdId,
           'householdName': _householdName,

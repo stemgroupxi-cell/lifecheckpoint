@@ -1620,3 +1620,80 @@ test('SOS callback phone capture and targeted DRRM Rescue Update Web Push + in-a
   assert.ok(csvRes.text.includes('Dapitan Sports Complex'));
   assert.ok(csvRes.text.includes('0917-888-9900'));
 });
+
+test('Resident registration captures mobile number, auto-populates Admin Households/Check-Ins, and supports PATCH /auth/profile', async () => {
+  const store = new InMemoryStore();
+
+  // 1. Invalid phone number on registration is rejected
+  const badPhone = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'bad.phone@manila.ph',
+      password: 'Password123',
+      fullName: 'Bad Phone User',
+      phoneNumber: 'not-a-phone',
+    },
+  });
+  assert.equal(badPhone.status, 400);
+
+  // 2. Valid mobile number on registration persists to user + household plan + Admin overview
+  const reg = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'mobile.resident@manila.ph',
+      password: 'Password123',
+      fullName: 'Elena Bautista',
+      phoneNumber: '0917-555-1234',
+      householdName: 'Bautista Family',
+    },
+  });
+  assert.equal(reg.status, 201);
+  assert.equal(reg.json.user.phoneNumber, '0917-555-1234');
+
+  const me = await callApi(store, '/auth/me', { token: reg.json.token });
+  assert.equal(me.status, 200);
+  assert.equal(me.json.user.phoneNumber, '0917-555-1234');
+
+  // Resident sends SOS without re-typing phone -> Admin still resolves registered account phone
+  const sos = await callApi(store, '/checkins', {
+    method: 'POST',
+    token: reg.json.token,
+    body: {
+      status: 'NEED ASSISTANCE',
+      note: 'Trapped by floodwater in Paco.',
+      latitude: 14.581,
+      longitude: 120.994,
+    },
+  });
+  assert.equal(sos.status, 201);
+
+  const overview = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+  });
+  assert.equal(overview.status, 200);
+  assert.equal(overview.json.households[0].accounts[0].phoneNumber, '0917-555-1234');
+  assert.equal(overview.json.households[0].emergencyContacts[0].phoneNumber, '0917-555-1234');
+  assert.equal(overview.json.recentCheckins[0].contactPhone, '0917-555-1234');
+
+  // 3. Resident can update their mobile number via PATCH /auth/profile
+  const badPatch = await callApi(store, '/auth/profile', {
+    method: 'PATCH',
+    token: reg.json.token,
+    body: { phoneNumber: '123' },
+  });
+  assert.equal(badPatch.status, 400);
+
+  const okPatch = await callApi(store, '/auth/profile', {
+    method: 'PATCH',
+    token: reg.json.token,
+    body: { phoneNumber: '0918-777-4321' },
+  });
+  assert.equal(okPatch.status, 200);
+  assert.equal(okPatch.json.user.phoneNumber, '0918-777-4321');
+
+  const overviewAfter = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+  });
+  assert.equal(overviewAfter.json.households[0].accounts[0].phoneNumber, '0918-777-4321');
+  assert.equal(overviewAfter.json.recentCheckins[0].contactPhone, '0918-777-4321');
+});

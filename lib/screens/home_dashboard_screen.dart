@@ -1623,11 +1623,12 @@ class HomeDashboardScreen extends StatelessWidget {
           ? 'Nangangailangan ng tulong o suplay sa aming lokasyon.'
           : 'Need urgent assistance or supplies at our current location.',
     );
-    final phoneCtrl = TextEditingController(
-      text: emergency.personalContacts.isNotEmpty
-          ? emergency.personalContacts.first.phoneNumber
-          : '',
-    );
+    final defaultPhone = (auth.phoneNumber ?? '').trim().isNotEmpty
+        ? auth.phoneNumber!.trim()
+        : (emergency.personalContacts.isNotEmpty
+            ? emergency.personalContacts.first.phoneNumber
+            : '');
+    final phoneCtrl = TextEditingController(text: defaultPhone);
     int? selectedPreset;
 
     if (!emergency.hasLiveGps && !emergency.isLocating) {

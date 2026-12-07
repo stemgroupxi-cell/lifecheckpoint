@@ -111,6 +111,12 @@ class SosSheet {
                     ),
                     onPressed: () async {
                       Navigator.pop(ctx);
+                      final fallbackPhone =
+                          (auth.phoneNumber ?? '').trim().isNotEmpty
+                              ? auth.phoneNumber!.trim()
+                              : (em.personalContacts.isNotEmpty
+                                  ? em.personalContacts.first.phoneNumber
+                                  : null);
                       await monitoring.addSafetyCheckIn(
                         'NEED ASSISTANCE',
                         isFil
@@ -118,9 +124,7 @@ class SosSheet {
                             : 'SOS: Urgent assistance requested from Emergency SOS button.',
                         latitude: em.userLat,
                         longitude: em.userLng,
-                        contactPhone: em.personalContacts.isNotEmpty
-                            ? em.personalContacts.first.phoneNumber
-                            : null,
+                        contactPhone: fallbackPhone,
                         authorName: auth.fullName ?? 'Household Member',
                       );
                       if (context.mounted) {

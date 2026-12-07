@@ -48,9 +48,11 @@ export interface DataStore {
     email: string;
     passwordHash: string;
     fullName: string;
+    phoneNumber?: string;
     role: UserRole;
     householdId: string;
   }): Promise<UserRecord>;
+  updateUserPhone(userId: string, phoneNumber: string): Promise<UserRecord | null>;
   updateUserHousehold(userId: string, householdId: string): Promise<void>;
   updateUserPassword(userId: string, passwordHash: string): Promise<number>;
   setPasswordResetCode(
@@ -271,6 +273,7 @@ function mapUserRow(row: Record<string, unknown>): UserRecord {
     email: String(row.email),
     passwordHash: String(row.password_hash),
     fullName: String(row.full_name),
+    phoneNumber: String(row.phone_number ?? '').trim(),
     role: row.role === 'admin' ? 'admin' : 'household',
     householdId: String(row.household_id ?? ''),
     passwordResetCodeHash: row.password_reset_code_hash
@@ -443,22 +446,37 @@ export class PostgresStore implements DataStore {
     email: string;
     passwordHash: string;
     fullName: string;
+    phoneNumber?: string;
     role: UserRole;
     householdId: string;
   }): Promise<UserRecord> {
     const sql = await ensureSchema();
+    const cleanPhone = (input.phoneNumber ?? '').trim().slice(0, 40);
     const rows = await sql`
-      INSERT INTO users (email, password_hash, full_name, role, household_id)
+      INSERT INTO users (email, password_hash, full_name, phone_number, role, household_id)
       VALUES (
         ${input.email.trim().toLowerCase()},
         ${input.passwordHash},
         ${input.fullName.trim()},
+        ${cleanPhone},
         ${input.role},
         ${input.householdId}
       )
       RETURNING *
     `;
     return mapUserRow(rows[0]);
+  }
+
+  async updateUserPhone(userId: string, phoneNumber: string): Promise<UserRecord | null> {
+    const sql = await ensureSchema();
+    const cleanPhone = phoneNumber.trim().slice(0, 40);
+    const rows = await sql`
+      UPDATE users
+      SET phone_number = ${cleanPhone}
+      WHERE id = ${userId}
+      RETURNING *
+    `;
+    return rows.length > 0 ? mapUserRow(rows[0]) : null;
   }
 
   async updateUserHousehold(userId: string, householdId: string): Promise<void> {
@@ -599,7 +617,7 @@ export class PostgresStore implements DataStore {
   async getHouseholdMembers(householdId: string): Promise<HouseholdMemberInfo[]> {
     const sql = await ensureSchema();
     const rows = await sql`
-      SELECT id, full_name, email, role, created_at
+      SELECT id, full_name, email, phone_number, role, created_at
       FROM users
       WHERE household_id = ${householdId} AND role = 'household'
       ORDER BY created_at ASC
@@ -608,6 +626,7 @@ export class PostgresStore implements DataStore {
       id: String(row.id),
       fullName: String(row.full_name ?? 'Member'),
       email: String(row.email ?? ''),
+      phoneNumber: String(row.phone_number ?? '').trim(),
       role: row.role === 'admin' ? 'admin' : 'household',
       createdAt: toIso(row.created_at),
     }));
@@ -1214,6 +1233,7 @@ export class PostgresStore implements DataStore {
                     'id', id,
                     'fullName', full_name,
                     'email', email,
+                    'phoneNumber', COALESCE(phone_number, ''),
                     'createdAt', created_at
                   )
                   ORDER BY created_at ASC
@@ -1273,6 +1293,7 @@ export class PostgresStore implements DataStore {
               c.*,
               COALESCE(h.name, 'Household') AS household_name,
               COALESCE(u.email, '') AS author_email,
+              COALESCE(u.phone_number, '') AS author_phone,
               COALESCE(h.plan_json->>'homeAddress', '') AS home_address,
               COALESCE(h.plan_json->'personalContacts'->0->>'phoneNumber', '') AS plan_contact_phone
             FROM safety_checkins c
@@ -1350,6 +1371,7 @@ export class PostgresStore implements DataStore {
           id: String(a.id ?? ''),
           fullName: String(a.fullName ?? 'Resident').trim() || 'Resident',
           email: String(a.email ?? '').trim(),
+          phoneNumber: String(a.phoneNumber ?? '').trim().slice(0, 40),
           createdAt: toIso(a.createdAt),
         }))
         .filter((a) => a.email.length > 0 || a.fullName.length > 0);
@@ -1403,13 +1425,14 @@ export class PostgresStore implements DataStore {
 
     const recentCheckins: AdminCheckinItem[] = checkinRows.map((row) => {
       const base = mapCheckinRow(row);
+      const authorPhone = String(row.author_phone ?? '').trim();
       const fallbackPhone = String(row.plan_contact_phone ?? '').trim();
       return {
         ...base,
         householdName: String(row.household_name ?? 'Household'),
         authorEmail: String(row.author_email ?? '').trim(),
         homeAddress: String(row.home_address ?? '').trim().slice(0, 200),
-        contactPhone: (base.contactPhone || fallbackPhone).slice(0, 40),
+        contactPhone: (base.contactPhone || authorPhone || fallbackPhone).slice(0, 40),
       };
     });
 
@@ -1867,6 +1890,7 @@ export class InMemoryStore implements DataStore {
     email: string;
     passwordHash: string;
     fullName: string;
+    phoneNumber?: string;
     role: UserRole;
     householdId: string;
   }): Promise<UserRecord> {
@@ -1875,6 +1899,7 @@ export class InMemoryStore implements DataStore {
       email: input.email.trim().toLowerCase(),
       passwordHash: input.passwordHash,
       fullName: input.fullName.trim(),
+      phoneNumber: (input.phoneNumber ?? '').trim().slice(0, 40),
       role: input.role,
       householdId: input.householdId,
       passwordResetAttempts: 0,
@@ -1883,6 +1908,13 @@ export class InMemoryStore implements DataStore {
       createdAt: new Date().toISOString(),
     };
     this.users.set(user.id, user);
+    return user;
+  }
+
+  async updateUserPhone(userId: string, phoneNumber: string): Promise<UserRecord | null> {
+    const user = this.users.get(userId);
+    if (!user) return null;
+    user.phoneNumber = phoneNumber.trim().slice(0, 40);
     return user;
   }
 
@@ -2003,6 +2035,7 @@ export class InMemoryStore implements DataStore {
         id: u.id,
         fullName: u.fullName,
         email: u.email,
+        phoneNumber: u.phoneNumber ?? '',
         role: u.role,
         createdAt: u.createdAt,
       }));
@@ -2364,7 +2397,9 @@ export class InMemoryStore implements DataStore {
           householdName: hhName,
           authorEmail: author?.email ?? '',
           homeAddress: hhAddress,
-          contactPhone: (c.contactPhone || contactPhone).trim().slice(0, 40),
+          contactPhone: (c.contactPhone || author?.phoneNumber || contactPhone)
+            .trim()
+            .slice(0, 40),
         });
       }
     }
@@ -2467,6 +2502,7 @@ export class InMemoryStore implements DataStore {
             id: u.id,
             fullName: u.fullName,
             email: u.email,
+            phoneNumber: u.phoneNumber ?? '',
             createdAt: u.createdAt,
           })),
           familyMembers,

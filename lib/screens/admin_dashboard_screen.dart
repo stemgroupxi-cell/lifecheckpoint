@@ -2173,6 +2173,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                           (acc['fullName'] ?? 'Resident').toString().trim();
                       final accEmail =
                           (acc['email'] ?? '').toString().trim();
+                      final accPhone =
+                          (acc['phoneNumber'] ?? '').toString().trim();
                       final joined = DateTime.tryParse(
                         (acc['createdAt'] ?? '').toString(),
                       )?.toLocal();
@@ -2220,6 +2222,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                       color: headingColor,
                                     ),
                                   ),
+                                  if (accPhone.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 1),
+                                      child: Text(
+                                        accPhone,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: isDark
+                                              ? Colors.tealAccent
+                                              : Colors.teal.shade800,
+                                        ),
+                                      ),
+                                    ),
                                   if (accEmail.isNotEmpty)
                                     Text(
                                       '$accEmail${joined != null ? ' • Joined ${DateFormat('MMM d, y').format(joined)}' : ''}',
@@ -2231,6 +2247,33 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                 ],
                               ),
                             ),
+                            if (accPhone.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: FilledButton.tonalIcon(
+                                  style: FilledButton.styleFrom(
+                                    minimumSize: const Size(0, 32),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.call_rounded, size: 14),
+                                  label: const Text(
+                                    'Call',
+                                    style: TextStyle(fontSize: 11.5),
+                                  ),
+                                  onPressed: () {
+                                    final emergency =
+                                        context.read<EmergencyProvider>();
+                                    ActionFeedback.callWithFeedback(
+                                      context,
+                                      emergency,
+                                      accPhone,
+                                      accName,
+                                    );
+                                  },
+                                ),
+                              ),
                             if (accEmail.isNotEmpty)
                               copiedEmail == accEmail
                                   ? Container(
@@ -3385,7 +3428,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       if (accounts.any(
         (a) =>
             (a['fullName'] ?? '').toString().toLowerCase().contains(q) ||
-            (a['email'] ?? '').toString().toLowerCase().contains(q),
+            (a['email'] ?? '').toString().toLowerCase().contains(q) ||
+            (a['phoneNumber'] ?? '').toString().toLowerCase().contains(q),
+      )) {
+        return true;
+      }
+      final contacts =
+          (h['emergencyContacts'] as List<dynamic>? ?? []).whereType<Map>();
+      if (contacts.any(
+        (ct) => (ct['phoneNumber'] ?? '').toString().toLowerCase().contains(q),
       )) {
         return true;
       }
@@ -3834,7 +3885,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
             TextField(
               controller: _householdSearchCtrl,
               decoration: InputDecoration(
-                hintText: 'Search household, resident name, email, address, or code...',
+                hintText:
+                    'Search household, resident, phone, email, address, or code...',
                 prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 suffixIcon: _householdQuery.isNotEmpty
                     ? IconButton(
@@ -3895,6 +3947,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     .where((e) => e.isNotEmpty)
                     .toList();
                 final homeAddress = (h['homeAddress'] ?? '').toString().trim();
+                final emergencyContacts =
+                    (h['emergencyContacts'] as List<dynamic>? ?? [])
+                        .whereType<Map>()
+                        .map((e) => Map<String, dynamic>.from(e))
+                        .toList();
+                String primaryPhone = '';
+                for (final a in accounts) {
+                  final p = (a['phoneNumber'] ?? '').toString().trim();
+                  if (p.isNotEmpty) {
+                    primaryPhone = p;
+                    break;
+                  }
+                }
+                if (primaryPhone.isEmpty && emergencyContacts.isNotEmpty) {
+                  primaryPhone =
+                      (emergencyContacts.first['phoneNumber'] ?? '')
+                          .toString()
+                          .trim();
+                }
                 final String userSummary;
                 if (accounts.isNotEmpty) {
                   final first = accounts.first;
@@ -3986,6 +4057,35 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                       fontSize: 13,
                                       fontWeight: FontWeight.w600,
                                       color: headingColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (primaryPhone.isNotEmpty) ...[
+                            const SizedBox(height: 3),
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.phone_outlined,
+                                  size: 15,
+                                  color: isDark
+                                      ? Colors.tealAccent
+                                      : Colors.teal.shade700,
+                                ),
+                                const SizedBox(width: 5),
+                                Expanded(
+                                  child: Text(
+                                    primaryPhone,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark
+                                          ? Colors.tealAccent
+                                          : Colors.teal.shade800,
                                     ),
                                   ),
                                 ),
@@ -4920,7 +5020,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       }
       if (q.isEmpty) return true;
       final hay =
-          '${c['authorName']} ${c['authorEmail']} ${c['householdName']} ${c['homeAddress']} ${c['note']}'
+          '${c['authorName']} ${c['authorEmail']} ${c['contactPhone']} ${c['householdName']} ${c['homeAddress']} ${c['note']}'
               .toLowerCase();
       return hay.contains(q);
     }).toList();

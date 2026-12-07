@@ -57,6 +57,17 @@ function isValidEmail(email: string): boolean {
   );
 }
 
+function normalizePhoneNumber(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().slice(0, 40) : '';
+}
+
+function isValidPhoneNumber(phone: string): boolean {
+  if (!phone || phone.length > 40) return false;
+  if (!/^[0-9+\-\s()]+$/.test(phone)) return false;
+  const digits = phone.replace(/\D/g, '');
+  return digits.length >= 7 && digits.length <= 15;
+}
+
 function json(
   data: unknown,
   status = 200,
@@ -551,6 +562,7 @@ export async function handleApiRequest(
       const password = typeof body.password === 'string' ? body.password : '';
       const fullName =
         typeof body.fullName === 'string' ? body.fullName.trim().slice(0, 100) : '';
+      const phoneNumber = normalizePhoneNumber(body.phoneNumber);
       const householdName =
         typeof body.householdName === 'string'
           ? body.householdName.trim().slice(0, 100)
@@ -565,6 +577,15 @@ export async function handleApiRequest(
           {
             error:
               'Provide a valid email, full name, and password (min 8 chars with at least 1 letter and 1 number).',
+          },
+          400,
+        );
+      }
+      if (phoneNumber.length > 0 && !isValidPhoneNumber(phoneNumber)) {
+        return json(
+          {
+            error:
+              'Provide a valid mobile/contact number (7 to 15 digits, e.g., 0917-123-4567).',
           },
           400,
         );
@@ -605,9 +626,36 @@ export async function handleApiRequest(
         email,
         passwordHash: hashPassword(password),
         fullName,
+        phoneNumber,
         role,
         householdId: household.id,
       });
+
+      if (role === 'household' && phoneNumber.length > 0) {
+        const existingContacts = Array.isArray(household.plan?.personalContacts)
+          ? household.plan.personalContacts
+          : [];
+        if (existingContacts.length === 0) {
+          await store.updateEmergencyPlan(household.id, {
+            ...(household.plan ?? {}),
+            householdName:
+              typeof household.plan?.householdName === 'string' &&
+              household.plan.householdName.trim().length > 0
+                ? household.plan.householdName
+                : household.name,
+            personalContacts: [
+              {
+                id: 'account_mobile',
+                name: user.fullName,
+                agencyOrRelationship: 'Registered Resident Mobile',
+                phoneNumber: user.phoneNumber,
+                category: 5,
+                isDefault: false,
+              },
+            ],
+          });
+        }
+      }
 
       const token = signJwt(
         {
@@ -628,6 +676,7 @@ export async function handleApiRequest(
             id: user.id,
             email: user.email,
             fullName: user.fullName,
+            phoneNumber: user.phoneNumber,
             role: user.role,
           },
           household: {
@@ -697,6 +746,7 @@ export async function handleApiRequest(
           id: user.id,
           email: user.email,
           fullName: user.fullName,
+          phoneNumber: user.phoneNumber,
           role: user.role,
         },
         household: {
@@ -719,12 +769,98 @@ export async function handleApiRequest(
           id: user.id,
           email: user.email,
           fullName: user.fullName,
+          phoneNumber: user.phoneNumber,
           role: user.role,
         },
         household: {
           id: household.id,
           name: household.name,
           inviteCode: household.inviteCode,
+        },
+      });
+    }
+
+    if (method === 'PATCH' && path === '/auth/profile') {
+      const claims = await getActiveSession(req, store);
+      if (!claims) return json({ error: 'Unauthorized' }, 401);
+
+      const body = await parseJsonBody(req);
+      const phoneNumber = normalizePhoneNumber(body.phoneNumber);
+      if (!isValidPhoneNumber(phoneNumber)) {
+        return json(
+          {
+            error:
+              'Please enter a valid mobile/contact number (7 to 15 digits, e.g., 0917-123-4567).',
+          },
+          400,
+        );
+      }
+
+      const updated = await store.updateUserPhone(claims.sub, phoneNumber);
+      if (!updated) return json({ error: 'Account not found.' }, 404);
+
+      if (updated.role === 'household' && updated.householdId) {
+        const hh = await store.getHouseholdById(updated.householdId);
+        if (hh) {
+          const existingContacts = Array.isArray(hh.plan?.personalContacts)
+            ? hh.plan.personalContacts
+            : [];
+          const hasAutoSeed = existingContacts.some(
+            (ct) =>
+              ct &&
+              typeof ct === 'object' &&
+              (ct as Record<string, unknown>).id === 'account_mobile',
+          );
+          if (existingContacts.length === 0) {
+            await store.updateEmergencyPlan(hh.id, {
+              ...(hh.plan ?? {}),
+              householdName:
+                typeof hh.plan?.householdName === 'string' &&
+                hh.plan.householdName.trim().length > 0
+                  ? hh.plan.householdName
+                  : hh.name,
+              personalContacts: [
+                {
+                  id: 'account_mobile',
+                  name: updated.fullName,
+                  agencyOrRelationship: 'Registered Resident Mobile',
+                  phoneNumber: updated.phoneNumber,
+                  category: 5,
+                  isDefault: false,
+                },
+              ],
+            });
+          } else if (hasAutoSeed) {
+            const nextContacts = existingContacts.map((ct) => {
+              if (
+                ct &&
+                typeof ct === 'object' &&
+                (ct as Record<string, unknown>).id === 'account_mobile'
+              ) {
+                return {
+                  ...(ct as Record<string, unknown>),
+                  name: updated.fullName,
+                  phoneNumber: updated.phoneNumber,
+                };
+              }
+              return ct;
+            });
+            await store.updateEmergencyPlan(hh.id, {
+              ...(hh.plan ?? {}),
+              personalContacts: nextContacts,
+            });
+          }
+        }
+      }
+
+      return json({
+        ok: true,
+        user: {
+          id: updated.id,
+          email: updated.email,
+          fullName: updated.fullName,
+          phoneNumber: updated.phoneNumber,
+          role: updated.role,
         },
       });
     }
@@ -1915,13 +2051,18 @@ export async function handleApiRequest(
               : `${ct.name}: ${ct.phoneNumber}`,
           )
           .join('; ');
+        const accountPhones = h.accounts
+          .filter((a) => a.phoneNumber && a.phoneNumber.trim().length > 0)
+          .map((a) => `${a.fullName}: ${a.phoneNumber}`)
+          .join('; ');
+        const combinedContacts = contacts || accountPhones;
         return [
           h.name,
           h.inviteCode,
           primaryName,
           emails,
           h.homeAddress,
-          contacts,
+          combinedContacts,
           h.readinessPct,
           h.packedCount,
           h.itemCount,

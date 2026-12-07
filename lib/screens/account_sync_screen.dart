@@ -48,6 +48,7 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
   final _householdCtrl = TextEditingController();
   final _inviteCtrl = TextEditingController();
   final _joinCodeCtrl = TextEditingController();
@@ -308,6 +309,7 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
     _nameCtrl.dispose();
+    _phoneCtrl.dispose();
     _householdCtrl.dispose();
     _inviteCtrl.dispose();
     _joinCodeCtrl.dispose();
@@ -402,13 +404,141 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
     );
   }
 
+  bool _isValidContactPhone(String phone) {
+    final trimmed = phone.trim();
+    if (trimmed.isEmpty || trimmed.length > 40) return false;
+    if (!RegExp(r'^[0-9+\-\s()]+$').hasMatch(trimmed)) return false;
+    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
+    return digits.length >= 10 && digits.length <= 15;
+  }
+
+  Future<void> _showEditPhoneDialog(AuthProvider auth, bool isFil) async {
+    final ctrl = TextEditingController(text: auth.phoneNumber ?? '');
+    String? errorMsg;
+    bool saving = false;
+
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Row(
+            children: [
+              const Icon(Icons.phone_rounded, color: AppTheme.primaryNavy),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isFil
+                      ? 'Numero ng Telepono (Emergency)'
+                      : 'Emergency Contact Number',
+                  style: const TextStyle(fontSize: 17.5),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 400,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isFil
+                      ? 'Ginagamit ito ng Manila DRRMO upang matawagan o ma-SMS ka agad kapag nagpadala ka ng SOS.'
+                      : 'Used by Manila DRRMO to Call or SMS you directly during an SOS emergency.',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppTheme.mutedSlate,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  keyboardType: TextInputType.phone,
+                  onChanged: (_) {
+                    if (errorMsg != null) setDialogState(() => errorMsg = null);
+                  },
+                  decoration: InputDecoration(
+                    labelText: isFil ? 'Mobile Number *' : 'Mobile Number *',
+                    hintText: '0917-123-4567',
+                    prefixIcon: const Icon(Icons.phone_outlined, size: 19),
+                    errorText: errorMsg,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx, false),
+              child: Text(isFil ? 'Kanselahin' : 'Cancel'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final raw = ctrl.text.trim();
+                      if (!_isValidContactPhone(raw)) {
+                        setDialogState(
+                          () => errorMsg = isFil
+                              ? 'Maglagay ng wastong mobile number (hal. 0917-123-4567).'
+                              : 'Enter a valid mobile number (10+ digits, e.g. 0917-123-4567).',
+                        );
+                        return;
+                      }
+                      setDialogState(() {
+                        saving = true;
+                        errorMsg = null;
+                      });
+                      final res = await auth.updatePhoneNumber(raw);
+                      if (!ctx.mounted) return;
+                      if (res.ok) {
+                        Navigator.pop(ctx, true);
+                      } else {
+                        setDialogState(() {
+                          saving = false;
+                          errorMsg = res.error ?? 'Could not update number.';
+                        });
+                      }
+                    },
+              child: Text(
+                saving
+                    ? (isFil ? 'Sini-save...' : 'Saving...')
+                    : (isFil ? 'I-save' : 'Save Number'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 350), ctrl.dispose);
+    if (updated == true && mounted) {
+      _showSnack(
+        isFil
+            ? 'Nai-save ang iyong emergency mobile number!'
+            : 'Emergency contact number updated!',
+      );
+      auth.syncNow(pushLocalKitFirst: false);
+    }
+  }
+
   Future<void> _submitAuth(AuthProvider auth, bool isFil) async {
     final email = _emailCtrl.text.trim();
     final password = _passwordCtrl.text;
     final fullName = _nameCtrl.text.trim();
+    final phone = _phoneCtrl.text.trim();
     if (_isRegisterMode && fullName.isEmpty) {
       _showSnack(
         isFil ? 'Ilagay ang iyong buong pangalan.' : 'Please enter your full name.',
+        isError: true,
+      );
+      return;
+    }
+    if (_isRegisterMode && !_isValidContactPhone(phone)) {
+      _showSnack(
+        isFil
+            ? 'Kailangan ang wastong mobile number (hal. 0917-123-4567) para matawagan ka sa emergency.'
+            : 'A valid mobile number (e.g. 0917-123-4567) is required so responders can contact you in an emergency.',
         isError: true,
       );
       return;
@@ -457,6 +587,7 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
             email: _emailCtrl.text,
             password: _passwordCtrl.text,
             fullName: fullName,
+            phoneNumber: phone,
             householdName: _householdCtrl.text,
             inviteCode: _inviteCtrl.text,
           )
@@ -975,6 +1106,59 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                         auth.email ?? '',
                         style: TextStyle(fontSize: 13.5, color: subtleText),
                       ),
+                      if (!auth.isAdmin) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.phone_rounded,
+                              size: 14,
+                              color: (auth.phoneNumber ?? '').trim().isNotEmpty
+                                  ? AppTheme.safeGreen
+                                  : AppTheme.warningAmber,
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                (auth.phoneNumber ?? '').trim().isNotEmpty
+                                    ? auth.phoneNumber!.trim()
+                                    : (isFil
+                                        ? 'Wala pang mobile number'
+                                        : 'No emergency mobile saved yet'),
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: (auth.phoneNumber ?? '').trim().isNotEmpty
+                                      ? headingColor
+                                      : AppTheme.warningAmber,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: () => _showEditPhoneDialog(auth, isFil),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                child: Text(
+                                  (auth.phoneNumber ?? '').trim().isNotEmpty
+                                      ? (isFil ? 'Palitan' : 'Edit')
+                                      : (isFil ? '+ Magdagdag' : '+ Add'),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: accentNavy,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1377,6 +1561,22 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                 controller: _nameCtrl,
                 decoration: InputDecoration(
                   labelText: isFil ? 'Buong Pangalan *' : 'Your Name *',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _phoneCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: InputDecoration(
+                  labelText: isFil
+                      ? 'Numero ng Telepono / Mobile *'
+                      : 'Mobile / Contact Number *',
+                  hintText: '0917-123-4567',
+                  prefixIcon: const Icon(Icons.phone_outlined, size: 19),
+                  helperText: isFil
+                      ? 'Kailangan upang matawagan o ma-SMS ka ng Manila DRRMO sa emergency.'
+                      : 'Required so Manila DRRMO can Call or SMS you in an emergency.',
+                  helperMaxLines: 2,
                 ),
               ),
               const SizedBox(height: 10),

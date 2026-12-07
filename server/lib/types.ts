@@ -27,6 +27,7 @@ export interface UserRecord {
   email: string;
   passwordHash: string;
   fullName: string;
+  phoneNumber: string;
   role: UserRole;
   householdId: string;
   passwordResetCodeHash?: string | null;
@@ -122,6 +123,7 @@ export interface HouseholdMemberInfo {
   id: string;
   fullName: string;
   email: string;
+  phoneNumber: string;
   role: UserRole;
   createdAt: string;
 }
@@ -196,6 +198,7 @@ export interface AdminHouseholdMemberAccount {
   id: string;
   fullName: string;
   email: string;
+  phoneNumber: string;
   createdAt: string;
 }
 
