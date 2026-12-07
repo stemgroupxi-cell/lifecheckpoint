@@ -894,57 +894,62 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
 
     final subColor = isDark ? Colors.grey.shade300 : Colors.grey.shade700;
 
+    final unsavedBar = Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      decoration: BoxDecoration(
+        color: isDark
+            ? AppTheme.darkCard
+            : const Color(0xFFFFFBEB),
+        border: Border(
+          top: BorderSide(color: AppTheme.warningAmber.withAlpha(170)),
+        ),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 860),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.edit_notifications_outlined,
+                color: AppTheme.warningAmber,
+                size: 19,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isFil
+                      ? 'May mga pagbabagong hindi pa naka-save.'
+                      : 'You have unsaved changes to your family plan.',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.warningAmber,
+                  ),
+                ),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.warningAmber,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 36),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                ),
+                onPressed: _savePlan,
+                child: Text(isFil ? 'I-save' : 'Save Now'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
     final bodyContent = ResponsiveContainer(
       maxWidth: 860,
       child: ListView(
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
         children: [
-          if (_hasUnsavedChanges) ...[
-            Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? AppTheme.warningAmber.withAlpha(42)
-                    : const Color(0xFFFFFBEB),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppTheme.warningAmber.withAlpha(170)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.edit_notifications_outlined,
-                    color: AppTheme.warningAmber,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      isFil
-                          ? 'May mga pagbabagong hindi pa naka-save.'
-                          : 'You have unsaved changes to your family plan.',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.warningAmber,
-                      ),
-                    ),
-                  ),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppTheme.warningAmber,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(0, 34),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                    ),
-                    onPressed: _savePlan,
-                    child: Text(isFil ? 'I-save' : 'Save Now'),
-                  ),
-                ],
-              ),
-            ),
-          ],
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -1296,31 +1301,82 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
     );
 
     if (widget.isEmbedded) {
-      return bodyContent;
+      return Column(
+        children: [
+          Expanded(child: bodyContent),
+          if (_hasUnsavedChanges) unsavedBar,
+        ],
+      );
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(s.householdPlan),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.medical_information_outlined),
-            tooltip: isFil ? 'Emergency ID (ICE)' : 'View Emergency ID (ICE)',
-            onPressed: () => _showIceCardModal(isDark, isFil),
+    return PopScope(
+      canPop: !_hasUnsavedChanges,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || !_hasUnsavedChanges) return;
+        final action = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(
+              isFil ? 'Hindi Pa Naka-save ang Plano' : 'Unsaved Family Plan',
+            ),
+            content: Text(
+              isFil
+                  ? 'Gusto mo bang i-save muna ang iyong mga pagbabago bago umalis?'
+                  : 'Save your changes to your Family Emergency Plan before leaving?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'discard'),
+                child: Text(
+                  isFil ? 'Huwag I-save' : 'Discard',
+                  style: const TextStyle(color: AppTheme.dangerRed),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'cancel'),
+                child: Text(isFil ? 'Kanselahin' : 'Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, 'save'),
+                child: Text(isFil ? 'I-save at Umalis' : 'Save & Leave'),
+              ),
+            ],
           ),
-          IconButton(
-            icon: const Icon(Icons.copy),
-            tooltip: isFil ? 'Kopyahin ang Plano' : 'Copy Plan Summary',
-            onPressed: _copyPlanToClipboard,
-          ),
-          IconButton(
-            icon: const Icon(Icons.save),
-            tooltip: isFil ? 'I-save ang Plano' : 'Save Plan',
-            onPressed: _savePlan,
-          ),
-        ],
+        );
+        if (!context.mounted) return;
+        if (action == 'save') {
+          await _savePlan();
+          if (context.mounted) Navigator.pop(context);
+        } else if (action == 'discard') {
+          setState(() => _hasUnsavedChanges = false);
+          Navigator.pop(context);
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(s.householdPlan),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.medical_information_outlined),
+              tooltip: isFil ? 'Emergency ID (ICE)' : 'View Emergency ID (ICE)',
+              onPressed: () => _showIceCardModal(isDark, isFil),
+            ),
+            IconButton(
+              icon: const Icon(Icons.copy),
+              tooltip: isFil ? 'Kopyahin ang Plano' : 'Copy Plan Summary',
+              onPressed: _copyPlanToClipboard,
+            ),
+            IconButton(
+              icon: const Icon(Icons.save),
+              tooltip: isFil ? 'I-save ang Plano' : 'Save Plan',
+              onPressed: _savePlan,
+            ),
+          ],
+        ),
+        body: bodyContent,
+        bottomNavigationBar:
+            _hasUnsavedChanges ? SafeArea(top: false, child: unsavedBar) : null,
       ),
-      body: bodyContent,
     );
   }
 

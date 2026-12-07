@@ -902,7 +902,7 @@ class MonitoringProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> addSafetyCheckIn(
+  Future<bool> addSafetyCheckIn(
     String status,
     String note, {
     double? latitude,
@@ -910,8 +910,38 @@ class MonitoringProvider extends ChangeNotifier {
     String? contactPhone,
     String authorName = 'Household Member',
   }) async {
-    final ts = DateTime.now().toIso8601String();
+    final now = DateTime.now();
+    final upperStatus = status.trim().toUpperCase();
+    // Guard against accidental double-taps within 10s for identical status+note
+    if (_safetyLog.isNotEmpty) {
+      final latest = _safetyLog.first;
+      final latestTs = DateTime.tryParse(latest['timestamp'] ?? '');
+      if (latestTs != null &&
+          now.difference(latestTs).inSeconds.abs() < 10 &&
+          (latest['status'] ?? '').trim().toUpperCase() == upperStatus &&
+          (latest['note'] ?? '').trim() == note.trim()) {
+        return false;
+      }
+    }
+
+    final ts = now.toIso8601String();
     final cleanPhone = (contactPhone ?? '').trim();
+
+    // If confirming SAFE, optimistically resolve prior unacknowledged SOS/Evac entries locally
+    if (upperStatus == 'SAFE') {
+      for (final entry in _safetyLog) {
+        if ((entry['acknowledgedAt'] ?? '').isNotEmpty) continue;
+        final st = (entry['status'] ?? '').toUpperCase();
+        if (st.contains('ASSIST') ||
+            st.contains('HELP') ||
+            st.contains('SOS') ||
+            st.contains('EVAC')) {
+          entry['acknowledgedAt'] = ts;
+          entry['acknowledgedBy'] = '$authorName (Confirmed Safe)';
+        }
+      }
+    }
+
     _safetyLog.insert(0, {
       'status': status,
       'note': note,
@@ -935,6 +965,7 @@ class MonitoringProvider extends ChangeNotifier {
       if (latitude != null) 'latitude': latitude,
       if (longitude != null) 'longitude': longitude,
     });
+    return true;
   }
 
   Future<void> applyRemoteCheckins(

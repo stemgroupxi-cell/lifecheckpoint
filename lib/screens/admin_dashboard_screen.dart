@@ -4318,30 +4318,47 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
               ],
             ),
             const SizedBox(height: 6),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: districts.map((district) {
+            Builder(
+              builder: (ctx) {
+                final isWide = MediaQuery.sizeOf(ctx).width >= 900;
+                final chipList = districts.map((district) {
                   final sel = _shelterCityFilter == district;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      showCheckmark: false,
-                      visualDensity: VisualDensity.compact,
-                      label: Text(district == 'ALL' ? 'All Manila' : district),
-                      selected: sel,
-                      selectedColor: Colors.teal.shade700,
-                      labelStyle: TextStyle(
-                        fontSize: 12.5,
-                        color: sel ? Colors.white : headingColor,
-                        fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
-                      ),
-                      onSelected: (_) =>
-                          setState(() => _shelterCityFilter = district),
+                  return ChoiceChip(
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    label: Text(district == 'ALL' ? 'All Manila' : district),
+                    selected: sel,
+                    selectedColor: Colors.teal.shade700,
+                    labelStyle: TextStyle(
+                      fontSize: 12.5,
+                      color: sel ? Colors.white : headingColor,
+                      fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
                     ),
+                    onSelected: (_) =>
+                        setState(() => _shelterCityFilter = district),
                   );
-                }).toList(),
-              ),
+                }).toList();
+                if (isWide) {
+                  return Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: chipList,
+                  );
+                }
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: chipList
+                        .map(
+                          (chip) => Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: chip,
+                          ),
+                        )
+                        .toList(),
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 14),
             if (shelters.isEmpty)

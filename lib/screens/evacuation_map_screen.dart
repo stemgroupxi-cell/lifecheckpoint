@@ -640,77 +640,94 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                   ),
                   const SizedBox(height: 8),
 
-                  // District Filter Row (All City of Manila Districts)
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: cities.map((city) {
+                  // District Filter Row (All City of Manila Districts — wraps cleanly on desktop)
+                  Builder(
+                    builder: (ctx) {
+                      final isWide = MediaQuery.sizeOf(ctx).width >= 900;
+                      final districtChips = cities.map((city) {
                         final isSelected = emergency.selectedCity == city;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            showCheckmark: false,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            label: Text(
-                              city == 'All'
-                                  ? (isFil ? 'Buong Maynila' : 'All Manila')
-                                  : city,
-                            ),
-                            selected: isSelected,
-                            selectedColor: Colors.teal.shade700,
-                            backgroundColor: isDark
-                                ? AppTheme.darkElevated
-                                : AppTheme.surfaceBg,
-                            side: BorderSide(
-                              color: isSelected
-                                  ? Colors.teal.shade700
-                                  : (isDark
-                                      ? AppTheme.darkBorder
-                                      : AppTheme.lightBorder),
-                            ),
-                            labelStyle: TextStyle(
-                              color: isSelected
-                                  ? Colors.white
-                                  : (isDark
-                                      ? Colors.white
-                                      : AppTheme.darkSlate),
-                              fontWeight: isSelected
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              fontSize: 13,
-                            ),
-                            onSelected: (_) {
-                              setState(() => _selectedCenter = null);
-                              emergency.setSelectedCity(city);
-                              if (city == 'All') {
-                                _safeMove(
-                                  emergency.hasLiveGps && !isFarFromManila
-                                      ? LatLng(
-                                          emergency.userLat,
-                                          emergency.userLng,
-                                        )
-                                      : _manilaCenter,
-                                  13.0,
-                                );
-                              } else {
-                                final district = manilaDistrictFilters[city];
-                                if (district != null) {
-                                  _safeMove(
-                                    LatLng(district.lat, district.lng),
-                                    emergency.isUsingNearestDistrictFallback
-                                        ? 13.1
-                                        : 14.5,
-                                  );
-                                }
-                              }
-                            },
+                        return ChoiceChip(
+                          showCheckmark: false,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
                           ),
+                          label: Text(
+                            city == 'All'
+                                ? (isFil ? 'Buong Maynila' : 'All Manila')
+                                : city,
+                          ),
+                          selected: isSelected,
+                          selectedColor: Colors.teal.shade700,
+                          backgroundColor: isDark
+                              ? AppTheme.darkElevated
+                              : AppTheme.surfaceBg,
+                          side: BorderSide(
+                            color: isSelected
+                                ? Colors.teal.shade700
+                                : (isDark
+                                    ? AppTheme.darkBorder
+                                    : AppTheme.lightBorder),
+                          ),
+                          labelStyle: TextStyle(
+                            color: isSelected
+                                ? Colors.white
+                                : (isDark
+                                    ? Colors.white
+                                    : AppTheme.darkSlate),
+                            fontWeight: isSelected
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            fontSize: 13,
+                          ),
+                          onSelected: (_) {
+                            setState(() => _selectedCenter = null);
+                            emergency.setSelectedCity(city);
+                            if (city == 'All') {
+                              _safeMove(
+                                emergency.hasLiveGps && !isFarFromManila
+                                    ? LatLng(
+                                        emergency.userLat,
+                                        emergency.userLng,
+                                      )
+                                    : _manilaCenter,
+                                13.0,
+                              );
+                            } else {
+                              final district = manilaDistrictFilters[city];
+                              if (district != null) {
+                                _safeMove(
+                                  LatLng(district.lat, district.lng),
+                                  emergency.isUsingNearestDistrictFallback
+                                      ? 13.1
+                                      : 14.5,
+                                );
+                              }
+                            }
+                          },
                         );
-                      }).toList(),
-                    ),
+                      }).toList();
+                      if (isWide) {
+                        return Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: districtChips,
+                        );
+                      }
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: districtChips
+                              .map(
+                                (chip) => Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: chip,
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 8),
                   _buildNearestOpenShelterStrip(

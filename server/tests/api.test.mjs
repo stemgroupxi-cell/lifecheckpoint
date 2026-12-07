@@ -1624,8 +1624,15 @@ test('SOS callback phone capture and targeted DRRM Rescue Update Web Push + in-a
 test('Resident registration captures mobile number, auto-populates Admin Households/Check-Ins, and supports PATCH /auth/profile', async () => {
   const store = new InMemoryStore();
 
-  // 1. Non-11-digit or non-numeric phone numbers on registration are rejected
-  for (const invalidPhone of ['not-a-phone', '0917555123', '091755512345', '0917-555-1234']) {
+  // 1. Non-11-digit, non-numeric, or non-09-prefix phone numbers on registration are rejected
+  for (const invalidPhone of [
+    'not-a-phone',
+    '0917555123',
+    '091755512345',
+    '0917-555-1234',
+    '12345678901',
+    '08175551234',
+  ]) {
     const badPhone = await callApi(store, '/auth/register', {
       method: 'POST',
       body: {
@@ -1698,4 +1705,72 @@ test('Resident registration captures mobile number, auto-populates Admin Househo
   });
   assert.equal(overviewAfter.json.households[0].accounts[0].phoneNumber, '09187774321');
   assert.equal(overviewAfter.json.recentCheckins[0].contactPhone, '09187774321');
+});
+
+test('Duplicate SOS burst guard (429 within 15s) and auto-resolve active SOS when resident confirms SAFE', async () => {
+  const store = new InMemoryStore();
+
+  const reg = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'safe.resolve@manila.ph',
+      password: 'Password123',
+      fullName: 'Carlos Mendoza',
+      phoneNumber: '09172223344',
+      householdName: 'Mendoza Family',
+    },
+  });
+  assert.equal(reg.status, 201);
+
+  // 1. First NEED ASSISTANCE succeeds
+  const sos1 = await callApi(store, '/checkins', {
+    method: 'POST',
+    token: reg.json.token,
+    body: {
+      status: 'NEED ASSISTANCE',
+      note: 'Knee-deep flood entering house.',
+      latitude: 14.59,
+      longitude: 120.98,
+    },
+  });
+  assert.equal(sos1.status, 201);
+
+  // 2. Immediate duplicate NEED ASSISTANCE within 15s is blocked with 429 + Retry-After
+  const sosDup = await callApi(store, '/checkins', {
+    method: 'POST',
+    token: reg.json.token,
+    body: {
+      status: 'NEED ASSISTANCE',
+      note: 'Accidental double-tap SOS.',
+    },
+  });
+  assert.equal(sosDup.status, 429);
+  assert.ok(Number(sosDup.headers.get('retry-after')) >= 1);
+
+  const overviewPending = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+  });
+  assert.equal(overviewPending.json.counts.checkinsNeedingHelp, 1);
+
+  // 3. Switching immediately to SAFE is NOT blocked and auto-resolves the prior pending SOS
+  const safeRes = await callApi(store, '/checkins', {
+    method: 'POST',
+    token: reg.json.token,
+    body: {
+      status: 'SAFE',
+      note: 'Moved to 2nd floor / rescued and safe now.',
+    },
+  });
+  assert.equal(safeRes.status, 201);
+  assert.equal(safeRes.json.resolvedPendingCount, 1);
+
+  const overviewResolved = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+  });
+  assert.equal(overviewResolved.json.counts.checkinsNeedingHelp, 0);
+  const resolvedSos = overviewResolved.json.recentCheckins.find(
+    (c) => c.id === sos1.json.checkin.id,
+  );
+  assert.ok(resolvedSos?.acknowledgedAt);
+  assert.ok(resolvedSos?.acknowledgedBy?.includes('Confirmed Safe'));
 });

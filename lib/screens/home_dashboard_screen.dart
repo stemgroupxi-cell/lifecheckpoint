@@ -922,8 +922,14 @@ class HomeDashboardScreen extends StatelessWidget {
         ? (isDark ? Colors.red.shade300 : AppTheme.dangerRed)
         : (isDark ? Colors.green.shade300 : AppTheme.safeGreen);
 
+    final isInMetroManila = emergency.userLat >= 14.35 &&
+        emergency.userLat <= 14.85 &&
+        emergency.userLng >= 120.80 &&
+        emergency.userLng <= 121.20;
     final areaName = emergency.hasLiveGps
-        ? (isFil ? 'Iyong Lokasyon (Maynila)' : 'Your Area (Manila)')
+        ? (isInMetroManila
+            ? (isFil ? 'Iyong Lokasyon (Maynila)' : 'Your Area (Manila)')
+            : (isFil ? 'Iyong Live GPS' : 'Your Live GPS'))
         : (isFil ? 'Lungsod ng Maynila' : 'City of Manila');
 
     final w = monitoring.weather;
@@ -1820,11 +1826,11 @@ class HomeDashboardScreen extends StatelessWidget {
                     final msg = noteCtrl.text.trim();
                     final phone = phoneCtrl.text.trim();
                     if (phone.isNotEmpty &&
-                        !RegExp(r'^\d{11}$').hasMatch(phone)) {
+                        !RegExp(r'^09\d{9}$').hasMatch(phone)) {
                       setDialogState(
                         () => phoneError = isFil
-                            ? 'Dapat eksaktong 11 numero lamang (hal. 09171234567).'
-                            : 'Must be an exact 11-digit number (e.g. 09171234567).',
+                            ? 'Maglagay ng 11-digit PH mobile na nagsisimula sa 09 (hal. 09171234567).'
+                            : 'Enter an 11-digit PH mobile starting with 09 (e.g. 09171234567).',
                       );
                       return;
                     }

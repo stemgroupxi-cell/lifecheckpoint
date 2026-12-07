@@ -25,6 +25,7 @@ class AuthProvider extends ChangeNotifier {
   String _customServerUrl = '';
 
   bool _isSyncing = false;
+  bool _sessionExpired = false;
   DateTime? _lastSyncedAt;
   String? _lastSyncError;
 
@@ -63,6 +64,7 @@ class AuthProvider extends ChangeNotifier {
   String? get inviteCode => _inviteCode;
 
   bool get isSyncing => _isSyncing;
+  bool get sessionExpired => _sessionExpired;
   DateTime? get lastSyncedAt => _lastSyncedAt;
   String? get lastSyncError => _lastSyncError;
   int get pendingSyncCount => _queue.length;
@@ -252,6 +254,7 @@ class AuthProvider extends ChangeNotifier {
     _householdId = null;
     _householdName = null;
     _inviteCode = null;
+    _sessionExpired = false;
     _lastSyncError = null;
     await _clearAccountMutations();
     try {
@@ -333,8 +336,15 @@ class AuthProvider extends ChangeNotifier {
         final handled = await _dispatchMutation(mutation);
         if (handled.sent) {
           await _queue.removeById(mutation.id);
+        } else if (handled.authError) {
+          _sessionExpired = true;
+          _lastSyncError =
+              'Session expired — sign in again to finish syncing ${_queue.length} queued update(s).';
+          _isSyncing = false;
+          notifyListeners();
+          return (ok: false, error: _lastSyncError);
         } else if (handled.networkError) {
-          _lastSyncError = 'Offline: ${pending.length} update(s) queued';
+          _lastSyncError = 'Offline: ${_queue.length} update(s) queued';
           _isSyncing = false;
           notifyListeners();
           return (ok: false, error: _lastSyncError);
@@ -344,12 +354,20 @@ class AuthProvider extends ChangeNotifier {
       if (isAuthenticated) {
         final bundleRes = await _api.request('GET', '/sync/bundle', token: _token);
         if (!bundleRes.ok || bundleRes.data == null) {
-          _lastSyncError = bundleRes.error ?? 'Failed syncing household bundle.';
+          if (bundleRes.statusCode == 401) {
+            _sessionExpired = true;
+            _lastSyncError =
+                'Session expired — please sign in again to resume family sync.';
+          } else {
+            _lastSyncError =
+                bundleRes.error ?? 'Failed syncing household bundle.';
+          }
           _isSyncing = false;
           notifyListeners();
           return (ok: false, error: _lastSyncError);
         }
 
+        _sessionExpired = false;
         await _applySyncBundle(
           bundleRes.data!,
           replaceLocal: replaceLocalFromCloud,
@@ -369,11 +387,11 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  Future<({bool sent, bool networkError})> _dispatchMutation(
+  Future<({bool sent, bool networkError, bool authError})> _dispatchMutation(
     SyncMutation m,
   ) async {
     if (m.type != 'submit_evaluation' && !isAuthenticated) {
-      return (sent: false, networkError: false);
+      return (sent: false, networkError: false, authError: false);
     }
 
     late final ApiResponse res;
@@ -411,14 +429,18 @@ class AuthProvider extends ChangeNotifier {
         );
         break;
       default:
-        return (sent: true, networkError: false);
+        return (sent: true, networkError: false, authError: false);
     }
 
-    if (res.ok) return (sent: true, networkError: false);
-    if (res.isNetworkError || res.statusCode >= 500) {
-      return (sent: false, networkError: true);
+    if (res.ok) return (sent: true, networkError: false, authError: false);
+    if (res.statusCode == 401) {
+      // Preserve queued mutations safely until the user re-authenticates
+      return (sent: false, networkError: false, authError: true);
     }
-    return (sent: true, networkError: false);
+    if (res.isNetworkError || res.statusCode >= 500) {
+      return (sent: false, networkError: true, authError: false);
+    }
+    return (sent: true, networkError: false, authError: false);
   }
 
   Future<void> _applySyncBundle(
@@ -1182,6 +1204,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> _applyAuthPayload(Map<String, dynamic> data) async {
+    _sessionExpired = false;
     _token = data['token']?.toString();
     final user = data['user'] as Map<String, dynamic>?;
     final hh = data['household'] as Map<String, dynamic>?;

@@ -405,7 +405,7 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
   }
 
   bool _isValidContactPhone(String phone) {
-    return RegExp(r'^\d{11}$').hasMatch(phone.trim());
+    return RegExp(r'^09\d{9}$').hasMatch(phone.trim());
   }
 
   Future<void> _showEditPhoneDialog(AuthProvider auth, bool isFil) async {
@@ -482,8 +482,8 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                       if (!_isValidContactPhone(raw)) {
                         setDialogState(
                           () => errorMsg = isFil
-                              ? 'Maglagay ng eksaktong 11-digit na numero lamang (hal. 09171234567).'
-                              : 'Enter an exact 11-digit number only (e.g. 09171234567).',
+                              ? 'Maglagay ng 11-digit PH mobile na nagsisimula sa 09 (hal. 09171234567).'
+                              : 'Enter an 11-digit PH mobile starting with 09 (e.g. 09171234567).',
                         );
                         return;
                       }
@@ -538,8 +538,8 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
     if (_isRegisterMode && !_isValidContactPhone(phone)) {
       _showSnack(
         isFil
-            ? 'Kailangan ng eksaktong 11-digit na mobile number lamang (hal. 09171234567).'
-            : 'Please enter an exact 11-digit mobile number only (e.g. 09171234567).',
+            ? 'Maglagay ng 11-digit PH mobile na nagsisimula sa 09 (hal. 09171234567).'
+            : 'Please enter an 11-digit PH mobile starting with 09 (e.g. 09171234567).',
         isError: true,
       );
       return;
@@ -713,8 +713,8 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                                 Text(
                                   auth.lastSyncedAt != null
                                       ? (isFil
-                                          ? 'Huling sync: ${DateFormat('MMM d, h:mm a').format(auth.lastSyncedAt!)}'
-                                          : 'Last synced: ${DateFormat('MMM d, h:mm a').format(auth.lastSyncedAt!)}')
+                                          ? 'Huling sync: ${DateFormat('MMM d, h:mm a').format(auth.lastSyncedAt!.toLocal())}'
+                                          : 'Last synced: ${DateFormat('MMM d, h:mm a').format(auth.lastSyncedAt!.toLocal())}')
                                       : (auth.pendingSyncCount > 0
                                           ? (isFil
                                               ? '${auth.pendingSyncCount} pagbabago ang naghihintay i-sync'

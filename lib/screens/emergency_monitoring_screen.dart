@@ -47,8 +47,14 @@ class EmergencyMonitoringScreen extends StatelessWidget {
     final subtleText = isDark ? Colors.white70 : AppTheme.mutedSlate;
     final accentNavy = isDark ? Colors.lightBlue.shade200 : AppTheme.primaryNavy;
 
+    final isInMetroManila = emergency.userLat >= 14.35 &&
+        emergency.userLat <= 14.85 &&
+        emergency.userLng >= 120.80 &&
+        emergency.userLng <= 121.20;
     final areaLabel = emergency.hasLiveGps
-        ? (isFil ? 'Iyong Lokasyon (Maynila)' : 'Your Location (Manila)')
+        ? (isInMetroManila
+            ? (isFil ? 'Iyong Lokasyon (Maynila)' : 'Your Location (Manila)')
+            : (isFil ? 'Iyong Live GPS' : 'Your Live GPS'))
         : (isFil ? 'Lungsod ng Maynila' : 'City of Manila');
 
     final isOffline = mon.isOfflineMode || !isDeviceOnline();
@@ -62,8 +68,8 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                 ? 'Offline • Naka-save na datos'
                 : 'Offline • Showing saved info'))
         : (isFil
-            ? 'Na-update ${mon.lastUpdated != null ? DateFormat('h:mm a').format(mon.lastUpdated!) : 'Ngayon'}'
-            : 'Updated ${mon.lastUpdated != null ? DateFormat('h:mm a').format(mon.lastUpdated!) : 'Just now'}');
+            ? 'Na-update ${mon.lastUpdated != null ? DateFormat('h:mm a').format(mon.lastUpdated!.toLocal()) : 'Ngayon'}'
+            : 'Updated ${mon.lastUpdated != null ? DateFormat('h:mm a').format(mon.lastUpdated!.toLocal()) : 'Just now'}');
 
     return Scaffold(
       appBar: AppBar(
@@ -809,7 +815,7 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                                       if (ts != null)
                                         Text(
                                           DateFormat('MMM d • h:mm a')
-                                              .format(ts),
+                                              .format(ts.toLocal()),
                                           style: TextStyle(
                                             fontSize: 12,
                                             color: subtleText.withAlpha(180),
@@ -1861,11 +1867,11 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                     final phone =
                         selectedStatus != 'SAFE' ? phoneCtrl.text.trim() : '';
                     if (phone.isNotEmpty &&
-                        !RegExp(r'^\d{11}$').hasMatch(phone)) {
+                        !RegExp(r'^09\d{9}$').hasMatch(phone)) {
                       setState(
                         () => phoneError = isFil
-                            ? 'Dapat eksaktong 11 numero lamang (hal. 09171234567).'
-                            : 'Must be an exact 11-digit number (e.g. 09171234567).',
+                            ? 'Maglagay ng 11-digit PH mobile na nagsisimula sa 09 (hal. 09171234567).'
+                            : 'Enter an 11-digit PH mobile starting with 09 (e.g. 09171234567).',
                       );
                       return;
                     }

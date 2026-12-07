@@ -316,6 +316,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 80;
     final showOfflineBanner = !_isOnline && !keyboardOpen;
+    final showSyncRetryBanner = _isOnline &&
+        !keyboardOpen &&
+        (auth.sessionExpired ||
+            (auth.isAuthenticated &&
+                auth.pendingSyncCount > 0 &&
+                !auth.isSyncing));
 
     final indexedBody = IndexedStack(
       key: _indexedStackKey,
@@ -332,6 +338,19 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           _OfflineModeBanner(
             isFil: settings.isFilipino,
             pendingCount: auth.pendingSyncCount,
+          )
+        else if (showSyncRetryBanner)
+          _PendingSyncBanner(
+            isFil: settings.isFilipino,
+            sessionExpired: auth.sessionExpired,
+            pendingCount: auth.pendingSyncCount,
+            onRetrySync: () => auth.syncNow(pushLocalKitFirst: false),
+            onSignInAgain: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AccountSyncScreen()),
+              );
+            },
           ),
         Expanded(
           child: Builder(
@@ -339,7 +358,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               var mq = MediaQuery.of(innerContext).removeViewInsets(
                 removeBottom: true,
               );
-              if (showOfflineBanner) {
+              if (showOfflineBanner || showSyncRetryBanner) {
                 mq = mq.removePadding(removeTop: true);
               }
               return MediaQuery(
@@ -962,6 +981,88 @@ class _OfflineModeBanner extends StatelessWidget {
                   ),
                 ),
               ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PendingSyncBanner extends StatelessWidget {
+  final bool isFil;
+  final bool sessionExpired;
+  final int pendingCount;
+  final VoidCallback onRetrySync;
+  final VoidCallback onSignInAgain;
+
+  const _PendingSyncBanner({
+    required this.isFil,
+    required this.sessionExpired,
+    required this.pendingCount,
+    required this.onRetrySync,
+    required this.onSignInAgain,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = sessionExpired ? AppTheme.dangerRed : const Color(0xFFB45309);
+    final msg = sessionExpired
+        ? (isFil
+            ? 'Nag-expire ang session — mag-sign in ulit upang ma-sync ang ${pendingCount > 0 ? '$pendingCount nakapilang update' : 'iyong account'}.'
+            : 'Session expired — sign in again to sync ${pendingCount > 0 ? '$pendingCount queued update${pendingCount == 1 ? '' : 's'}' : 'your family data'}.')
+        : (isFil
+            ? '$pendingCount naka-save na update ang naghihintay ma-sync sa cloud.'
+            : '$pendingCount saved update${pendingCount == 1 ? '' : 's'} waiting to sync to cloud.');
+    return Container(
+      width: double.infinity,
+      color: bg,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          child: Row(
+            children: [
+              Icon(
+                sessionExpired
+                    ? Icons.lock_clock_rounded
+                    : Icons.sync_problem_rounded,
+                color: Colors.white,
+                size: 17,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  msg,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                style: TextButton.styleFrom(
+                  backgroundColor: Colors.white.withAlpha(34),
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 30),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                onPressed: sessionExpired ? onSignInAgain : onRetrySync,
+                child: Text(
+                  sessionExpired
+                      ? (isFil ? 'Mag-sign In' : 'Sign In')
+                      : (isFil ? 'I-sync Ulit' : 'Retry Sync'),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
             ],
           ),
         ),

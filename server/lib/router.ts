@@ -62,7 +62,7 @@ function normalizePhoneNumber(raw: unknown): string {
 }
 
 function isValidPhoneNumber(phone: string): boolean {
-  return /^\d{11}$/.test(phone);
+  return /^09\d{9}$/.test(phone);
 }
 
 function json(
@@ -582,7 +582,7 @@ export async function handleApiRequest(
         return json(
           {
             error:
-              'Provide a valid 11-digit mobile number (numbers only, e.g., 09171234567).',
+              'Provide a valid 11-digit Philippine mobile number starting with 09 (e.g., 09171234567).',
           },
           400,
         );
@@ -787,7 +787,7 @@ export async function handleApiRequest(
         return json(
           {
             error:
-              'Please enter a valid 11-digit mobile number (numbers only, e.g., 09171234567).',
+              'Please enter a valid 11-digit Philippine mobile number starting with 09 (e.g., 09171234567).',
           },
           400,
         );
@@ -1374,6 +1374,14 @@ export async function handleApiRequest(
       const claims = await getActiveSession(req, store);
       if (!claims) return json({ error: 'Unauthorized' }, 401);
 
+      const checkinLimited = await checkRateLimitOrReject(
+        store,
+        `checkins:${claims.sub}`,
+        10,
+        5 * 60 * 1000,
+      );
+      if (checkinLimited) return checkinLimited;
+
       const body = await parseJsonBody(req);
       const status =
         typeof body.status === 'string' ? body.status.trim().slice(0, 40) : '';
@@ -1384,6 +1392,34 @@ export async function handleApiRequest(
           ? body.contactPhone.trim().slice(0, 40)
           : '';
       if (!status) return json({ error: 'status is required.' }, 400);
+
+      // Duplicate burst guard: block identical status repeats within 15s (status changes like SOS -> SAFE always pass)
+      const upperStatus = status.toUpperCase();
+      const recentCheckins = await store.getCheckins(claims.householdId, 5);
+      const lastByUser = recentCheckins.find((c) => c.userId === claims.sub);
+      if (lastByUser && lastByUser.status.toUpperCase() === upperStatus) {
+        const ageMs = Date.now() - new Date(lastByUser.timestamp).getTime();
+        if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 15_000) {
+          const retryAfter = Math.max(1, Math.ceil((15_000 - ageMs) / 1000));
+          return json(
+            {
+              error: `Your ${status} check-in was already received just now. Please wait ${retryAfter}s before sending another identical alert.`,
+              retryAfterSeconds: retryAfter,
+            },
+            429,
+            { 'retry-after': String(retryAfter) },
+          );
+        }
+      }
+
+      // If resident confirms SAFE, auto-resolve any prior unacknowledged SOS/Evac alerts for their household
+      let resolvedPendingCount = 0;
+      if (upperStatus === 'SAFE') {
+        resolvedPendingCount = await store.resolveHouseholdActiveSos(
+          claims.householdId,
+          `${claims.fullName} (Confirmed Safe)`,
+        );
+      }
 
       const record = await store.addCheckin({
         householdId: claims.householdId,
@@ -1398,7 +1434,6 @@ export async function handleApiRequest(
 
       // Dispatch high-urgency Web Push alerts to household relatives & DRRM admins on distress/evacuation check-ins
       let pushSent = 0;
-      const upperStatus = status.toUpperCase();
       const isUrgentCheckin =
         upperStatus.includes('ASSIST') ||
         upperStatus.includes('HELP') ||
@@ -1452,7 +1487,7 @@ export async function handleApiRequest(
         }
       }
 
-      return json({ checkin: record, pushSent }, 201);
+      return json({ checkin: record, pushSent, resolvedPendingCount }, 201);
     }
 
     if (method === 'GET' && path === '/shelters') {

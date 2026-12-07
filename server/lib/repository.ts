@@ -114,6 +114,10 @@ export interface DataStore {
     acknowledged?: boolean,
     dispatchReply?: string,
   ): Promise<SafetyCheckinRecord | null>;
+  resolveHouseholdActiveSos(
+    householdId: string,
+    resolvedBy: string,
+  ): Promise<number>;
 
   getShelters(householdId?: string | null): Promise<EvacuationCenterRecord[]>;
   addShelter(
@@ -888,6 +892,28 @@ export class PostgresStore implements DataStore {
       `;
     }
     return rows.length > 0 ? mapCheckinRow(rows[0]) : null;
+  }
+
+  async resolveHouseholdActiveSos(
+    householdId: string,
+    resolvedBy: string,
+  ): Promise<number> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      UPDATE safety_checkins
+      SET acknowledged_at = NOW(),
+          acknowledged_by = ${resolvedBy}
+      WHERE household_id = ${householdId}
+        AND acknowledged_at IS NULL
+        AND (
+          UPPER(status) LIKE '%ASSIST%'
+          OR UPPER(status) LIKE '%HELP%'
+          OR UPPER(status) LIKE '%SOS%'
+          OR UPPER(status) LIKE '%EVAC%'
+        )
+      RETURNING id
+    `;
+    return rows.length;
   }
 
   async getShelters(householdId?: string | null): Promise<EvacuationCenterRecord[]> {
@@ -2191,6 +2217,30 @@ export class InMemoryStore implements DataStore {
       }
     }
     return null;
+  }
+
+  async resolveHouseholdActiveSos(
+    householdId: string,
+    resolvedBy: string,
+  ): Promise<number> {
+    const list = this.checkinsByHousehold.get(householdId) ?? [];
+    const nowIso = new Date().toISOString();
+    let count = 0;
+    for (const c of list) {
+      if (c.acknowledgedAt) continue;
+      const st = c.status.toUpperCase();
+      if (
+        st.includes('ASSIST') ||
+        st.includes('HELP') ||
+        st.includes('SOS') ||
+        st.includes('EVAC')
+      ) {
+        c.acknowledgedAt = nowIso;
+        c.acknowledgedBy = resolvedBy;
+        count++;
+      }
+    }
+    return count;
   }
 
   async getShelters(householdId?: string | null): Promise<EvacuationCenterRecord[]> {
