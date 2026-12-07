@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../providers/emergency_provider.dart';
 import '../providers/settings_provider.dart';
+import '../widgets/offline_qr_code.dart';
 import 'app_theme.dart';
 
 class ActionFeedback {
@@ -23,15 +24,20 @@ class ActionFeedback {
     final isFil = _readIsFil(context);
     if (_isDesktopWeb) {
       if (!context.mounted) return;
+      final cleanDial = phoneNumber.replaceAll(RegExp(r'[^0-9+]'), '');
       _showFallbackDialog(
         context: context,
         title: isFil ? 'Tawagan: $label' : 'Call $label',
         detailLabel: isFil ? 'Numero ng Telepono' : 'Contact Number',
         valueToCopy: phoneNumber,
         explanation: isFil
-            ? 'Para tumawag diretso mula sa laptop, i-connect ang telepono sa Windows Phone Link (i-set bilang default TEL app) o macOS Continuity — o kopyahin ang numero:'
-            : 'To call directly from this laptop, pair your phone with Windows Phone Link (default TEL app) or macOS Continuity — or copy the number to dial:',
+            ? 'I-scan ang QR code gamit ang camera ng iyong telepono para tumawag agad, o gamitin ang Windows Phone Link / kopyahin ang numero:'
+            : 'Scan the QR code with any phone camera to dial immediately, or use Windows Phone Link / copy the number below:',
         isFil: isFil,
+        qrData: cleanDial.isNotEmpty ? 'tel:$cleanDial' : null,
+        qrCaption: isFil
+            ? 'I-scan para tumawag sa $phoneNumber'
+            : 'Scan with phone camera to dial $phoneNumber',
         retryActionLabel: isFil ? 'Phone Link / Call App' : 'Phone Link / Call App',
         onRetryLaunch: () => emergency.makePhoneCall(phoneNumber),
       );
@@ -62,15 +68,22 @@ class ActionFeedback {
     final isFil = _readIsFil(context);
     if (_isDesktopWeb) {
       if (!context.mounted) return;
+      final cleanSmsNum = phoneNumber.replaceAll(RegExp(r'[^0-9+]'), '');
+      final qrBody =
+          message.length > 260 ? '${message.substring(0, 257)}...' : message;
       _showFallbackDialog(
         context: context,
         title: isFil ? 'Emergency SMS ($phoneNumber)' : 'Send SMS ($phoneNumber)',
         detailLabel: isFil ? 'Padadalhan: $phoneNumber' : 'Recipient: $phoneNumber',
         valueToCopy: message,
         explanation: isFil
-            ? 'Mag-text mula sa laptop gamit ang Windows Phone Link / SMS App, o buksan ang Google Messages Web (awtomatikong kokopyahin ang mensahe):'
-            : 'Send from your laptop via Windows Phone Link / SMS App, or open Google Messages Web (automatically copies the message below):',
+            ? 'I-scan ang QR code gamit ang iyong telepono para mabuksan agad ang SMS na may mensahe, o gamitin ang Phone Link / Messages Web:'
+            : 'Scan the QR code with any phone camera to open a pre-filled SMS right away, or use Phone Link / Messages Web:',
         isFil: isFil,
+        qrData: cleanSmsNum.isNotEmpty ? 'SMSTO:$cleanSmsNum:$qrBody' : null,
+        qrCaption: isFil
+            ? 'I-scan para mag-SMS kay $phoneNumber'
+            : 'Scan with phone camera to SMS $phoneNumber',
         retryActionLabel: isFil ? 'Phone Link / SMS App' : 'Phone Link / SMS App',
         onRetryLaunch: () => emergency.sendEmergencySms(
           phoneNumber: phoneNumber,
@@ -157,6 +170,8 @@ class ActionFeedback {
     required String valueToCopy,
     required String explanation,
     required bool isFil,
+    String? qrData,
+    String? qrCaption,
     String? retryActionLabel,
     Future<bool> Function()? onRetryLaunch,
     String? secondaryActionLabel,
@@ -186,6 +201,46 @@ class ActionFeedback {
                   explanation,
                   style: TextStyle(fontSize: 13, color: bodyColor, height: 1.4),
                 ),
+                if (qrData != null && qrData.trim().isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OfflineQrCode(data: qrData, size: 172),
+                        if (qrCaption != null && qrCaption.isNotEmpty) ...[
+                          const SizedBox(height: 7),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.qr_code_scanner_rounded,
+                                size: 15,
+                                color: isDark
+                                    ? Colors.tealAccent
+                                    : Colors.teal.shade700,
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  qrCaption,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: isDark
+                                        ? Colors.tealAccent
+                                        : Colors.teal.shade800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   detailLabel,

@@ -43,6 +43,7 @@ dependencies:
   web: ^1.1.1
   flutter_map: ^8.0.0
   latlong2: ">=0.9.1 <1.0.0"
+  qr: ^3.0.2
 
 dev_dependencies:
   flutter_test:
