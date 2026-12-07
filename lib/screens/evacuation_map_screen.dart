@@ -995,6 +995,7 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
   List<Marker> _buildPriorityMarkers({
     required List<EvacuationCenter> centers,
     required LatLng userPoint,
+    required bool hasLiveGps,
     required EvacuationCenter? selectedCenter,
     required EvacuationCenter? nearestOpenShelter,
     required double zoom,
@@ -1111,45 +1112,46 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
           ),
         );
       }),
-      // User Location Blue Dot — ALWAYS rendered on top with prominent halo
-      Marker(
-        point: userPoint,
-        width: 40,
-        height: 40,
-        child: Tooltip(
-          message: isFil ? 'Iyong Lokasyon' : 'Your Location',
-          child: Center(
-            child: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: const Color(0xFF2563EB).withAlpha(65),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: const Color(0xFF2563EB).withAlpha(110),
-                  width: 1.5,
-                ),
-              ),
-              alignment: Alignment.center,
+      // User Location Blue Dot — ONLY shown when live device GPS is actually locked
+      if (hasLiveGps)
+        Marker(
+          point: userPoint,
+          width: 40,
+          height: 40,
+          child: Tooltip(
+            message: isFil ? 'Iyong Live GPS' : 'Your Live GPS Location',
+            child: Center(
               child: Container(
-                width: 16,
-                height: 16,
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF2563EB),
+                  color: const Color(0xFF2563EB).withAlpha(65),
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2.8),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF2563EB).withAlpha(140),
-                      blurRadius: 8,
-                    ),
-                  ],
+                  border: Border.all(
+                    color: const Color(0xFF2563EB).withAlpha(110),
+                    width: 1.5,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Container(
+                  width: 16,
+                  height: 16,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF2563EB),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2.8),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF2563EB).withAlpha(140),
+                        blurRadius: 8,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
     ];
   }
 
@@ -1267,20 +1269,23 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
         fullscreenDialog: true,
         builder: (ctx) => StatefulBuilder(
           builder: (ctx, setFullState) {
+            final liveUserPoint = LatLng(emergency.userLat, emergency.userLng);
             final nearestOpen = _findNearestOpenShelter(emergency, centers);
             final guideTarget = activeSelected ?? nearestOpen;
-            final showLine = guideTarget != null &&
+            final showLine = emergency.hasLiveGps &&
+                guideTarget != null &&
                 emergency.distanceToCenterKm(guideTarget) <= 30.0;
             final isExplicitLine = activeSelected != null;
             final hasStandby = centers.any((c) => !c.isOpen);
 
             if (showLine) {
               final dest = LatLng(guideTarget.latitude, guideTarget.longitude);
-              final nextKey = ManilaRouteService.buildCacheKey(userPoint, dest);
+              final nextKey =
+                  ManilaRouteService.buildCacheKey(liveUserPoint, dest);
               if (fullRouteKey != nextKey) {
                 fullRouteKey = nextKey;
                 fullStreetRoute = null;
-                ManilaRouteService.getStreetRoute(from: userPoint, to: dest)
+                ManilaRouteService.getStreetRoute(from: liveUserPoint, to: dest)
                     .then((res) {
                   if (ctx.mounted && fullRouteKey == nextKey && res != null) {
                     setFullState(() => fullStreetRoute = res);
@@ -1291,14 +1296,14 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
 
             void moveFull(LatLng target, double zoom) {
               try {
-                fullCtrl.move(target, zoom.clamp(10.0, 18.5));
+                fullCtrl.move(target, zoom.clamp(5.0, 18.5));
               } catch (_) {}
             }
 
             void zoomFull(double delta) {
               try {
                 final cam = fullCtrl.camera;
-                fullCtrl.move(cam.center, (cam.zoom + delta).clamp(10.0, 18.5));
+                fullCtrl.move(cam.center, (cam.zoom + delta).clamp(5.0, 18.5));
               } catch (_) {}
             }
 
@@ -1317,7 +1322,7 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                     options: MapOptions(
                       initialCenter: startCenter,
                       initialZoom: startZoom,
-                      minZoom: 10.0,
+                      minZoom: 5.0,
                       maxZoom: 18.5,
                       interactionOptions: const InteractionOptions(
                         flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
@@ -1340,7 +1345,7 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                       _buildStyledTileLayer(isDark),
                       if (showLine)
                         _buildRoutePolylineLayer(
-                          userPoint: userPoint,
+                          userPoint: liveUserPoint,
                           target: guideTarget,
                           streetRoute: fullStreetRoute,
                           isExplicitLine: isExplicitLine,
@@ -1349,7 +1354,8 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                       MarkerLayer(
                         markers: _buildPriorityMarkers(
                           centers: centers,
-                          userPoint: userPoint,
+                          userPoint: liveUserPoint,
+                          hasLiveGps: emergency.hasLiveGps,
                           selectedCenter: activeSelected,
                           nearestOpenShelter: nearestOpen,
                           zoom: fullZoom,
@@ -1374,7 +1380,34 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                       hasLiveGps: emergency.hasLiveGps,
                       onZoomIn: () => zoomFull(1.0),
                       onZoomOut: () => zoomFull(-1.0),
-                      onCenterUser: () => moveFull(userPoint, 14.5),
+                      onCenterUser: () async {
+                        if (emergency.hasLiveGps) {
+                          moveFull(
+                            LatLng(emergency.userLat, emergency.userLng),
+                            14.5,
+                          );
+                          return;
+                        }
+                        final ok = await emergency.detectLiveGps();
+                        if (!ctx.mounted) return;
+                        setFullState(() {});
+                        if (ok) {
+                          moveFull(
+                            LatLng(emergency.userLat, emergency.userLng),
+                            14.5,
+                          );
+                        } else {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                isFil
+                                    ? 'Payagan ang GPS location para makita ang lokasyon mo.'
+                                    : 'Allow browser location permission to show your live GPS pin.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
                       onCenterManila: () => moveFull(_manilaCenter, 13.0),
                     ),
                   ),
@@ -1404,11 +1437,12 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                             spacing: 10,
                             runSpacing: 4,
                             children: [
-                              _legendDot(
-                                const Color(0xFF2563EB),
-                                isFil ? 'Ikaw' : 'You',
-                                isDark,
-                              ),
+                              if (emergency.hasLiveGps)
+                                _legendDot(
+                                  const Color(0xFF2563EB),
+                                  isFil ? 'Ikaw' : 'You',
+                                  isDark,
+                                ),
                               _legendDot(
                                 Colors.teal.shade700,
                                 'Shelter',
@@ -1479,12 +1513,14 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
     required bool isSplit,
   }) {
     final userPoint = LatLng(emergency.userLat, emergency.userLng);
-    final initialFocus = isFarFromManila ? _manilaCenter : userPoint;
+    final initialFocus =
+        (emergency.hasLiveGps && !isFarFromManila) ? userPoint : _manilaCenter;
     final hasStandbyCenters = centers.any((c) => !c.isOpen);
     final nearestOpen = _findNearestOpenShelter(emergency, centers);
     final guideTarget = _selectedCenter ?? nearestOpen;
     final isExplicitLine = _selectedCenter != null;
-    final showGuideLine = guideTarget != null &&
+    final showGuideLine = emergency.hasLiveGps &&
+        guideTarget != null &&
         emergency.distanceToCenterKm(guideTarget) <= 30.0;
     if (showGuideLine) {
       _ensureStreetRoute(userPoint, guideTarget);
@@ -1493,6 +1529,7 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
     final markers = _buildPriorityMarkers(
       centers: centers,
       userPoint: userPoint,
+      hasLiveGps: emergency.hasLiveGps,
       selectedCenter: _selectedCenter,
       nearestOpenShelter: nearestOpen,
       zoom: _currentZoom,
@@ -1694,7 +1731,27 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
             hasLiveGps: emergency.hasLiveGps,
             onZoomIn: () => _zoomBy(1.0),
             onZoomOut: () => _zoomBy(-1.0),
-            onCenterUser: () => _safeMove(userPoint, 14.5),
+            onCenterUser: () async {
+              if (emergency.hasLiveGps) {
+                _safeMove(LatLng(emergency.userLat, emergency.userLng), 14.5);
+                return;
+              }
+              final ok = await emergency.detectLiveGps();
+              if (!context.mounted) return;
+              if (ok) {
+                _safeMove(LatLng(emergency.userLat, emergency.userLng), 14.5);
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      isFil
+                          ? 'Payagan ang GPS location para makita ang lokasyon mo.'
+                          : 'Allow browser location permission to show your live GPS pin.',
+                    ),
+                  ),
+                );
+              }
+            },
             onCenterManila: () => _safeMove(_manilaCenter, 13.0),
           ),
         ),
@@ -1729,11 +1786,12 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                     spacing: 10,
                     runSpacing: 4,
                     children: [
-                      _legendDot(
-                        const Color(0xFF2563EB),
-                        isFil ? 'Ikaw' : 'You',
-                        isDark,
-                      ),
+                      if (emergency.hasLiveGps)
+                        _legendDot(
+                          const Color(0xFF2563EB),
+                          isFil ? 'Ikaw' : 'You',
+                          isDark,
+                        ),
                       _legendDot(
                         Colors.teal.shade700,
                         'Shelter',
