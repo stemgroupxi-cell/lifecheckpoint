@@ -118,6 +118,9 @@ class SosSheet {
                             : 'SOS: Urgent assistance requested from Emergency SOS button.',
                         latitude: em.userLat,
                         longitude: em.userLng,
+                        contactPhone: em.personalContacts.isNotEmpty
+                            ? em.personalContacts.first.phoneNumber
+                            : null,
                         authorName: auth.fullName ?? 'Household Member',
                       );
                       if (context.mounted) {

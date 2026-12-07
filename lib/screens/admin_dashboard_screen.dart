@@ -7,7 +7,6 @@ import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../data/evacuation_centers_data.dart';
 import '../providers/auth_provider.dart';
 import '../providers/emergency_provider.dart';
@@ -1213,9 +1212,12 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     );
     if (!mounted) return;
     if (res.ok) {
+      final pushNote = nextAck && res.pushSent > 0
+          ? ' (Web Push sent to ${res.pushSent} device${res.pushSent == 1 ? '' : 's'})'
+          : '';
       _showSnack(
         nextAck
-            ? 'Marked check-in as assisted.'
+            ? 'Marked check-in as assisted$pushNote.'
             : 'Reopened check-in for follow-up.',
       );
       await _loadOverview(silent: true);
@@ -4644,23 +4646,226 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     return 'MANILA DRRMO / LifeCheckpoint: Hi $name, we received your safety check-in. Rescue/assistance coordination is active.$shelterHint Please stay in a safe elevated area and keep your phone reachable. Hotline: (02) 8568-6909.';
   }
 
-  Future<void> _emailResidentWithFeedback(Map<String, dynamic> c) async {
-    final email = (c['authorEmail'] ?? '').toString().trim();
-    if (email.isEmpty) return;
-    final name = (c['authorName'] ?? 'Resident').toString().trim();
-    final subject = Uri.encodeComponent(
-      'Manila DRRMO / LifeCheckpoint — Safety Check-In Response',
+  Future<void> _showRescueUpdateDialog(Map<String, dynamic> c) async {
+    final id = (c['id'] ?? '').toString();
+    if (id.isEmpty) return;
+    final authorName = (c['authorName'] ?? 'Resident').toString().trim();
+    final hhName = (c['householdName'] ?? 'Household').toString().trim();
+    final isAlreadyAck = c['acknowledgedAt'] != null;
+    final hasGps = c['latitude'] != null && c['longitude'] != null;
+    final nearest = hasGps
+        ? _findNearestOpenShelterForCoords(
+            (c['latitude'] as num).toDouble(),
+            (c['longitude'] as num).toDouble(),
+          )
+        : null;
+    final shelterText = (nearest != null && nearest.distKm <= 30.0)
+        ? 'Please proceed safely to ${nearest.name} (${nearest.distKm.toStringAsFixed(1)} km away, currently OPEN). Manila DRRMO personnel are on site.'
+        : 'Please proceed safely to the nearest open City of Manila evacuation shelter when safe to move.';
+
+    final presets = <({String label, String text})>[
+      (
+        label: 'Rescue Team En Route',
+        text:
+            'Manila DRRMO rescue team is en route to your GPS location. Stay on an elevated floor and keep your phone reachable.',
+      ),
+      (
+        label: 'Proceed to Nearest Shelter',
+        text: shelterText,
+      ),
+      (
+        label: 'Boat / Medical Dispatched',
+        text:
+            'Rescue boat / medical response unit has been dispatched to your area. Wave a flashlight or bright cloth when responders arrive.',
+      ),
+      (
+        label: 'Calling Your Mobile Now',
+        text:
+            'Manila DRRMO dispatch is calling your mobile number now — please answer or reply via SMS. Hotline: (02) 8568-6909.',
+      ),
+      (
+        label: 'Relief / Supplies Logged',
+        text:
+            'Your request for water, food, or medicine has been logged by Manila DRRMO for Barangay relief coordination.',
+      ),
+    ];
+
+    final existingReply = (c['dispatchReply'] ?? '').toString().trim();
+    final msgCtrl = TextEditingController(
+      text: existingReply.isNotEmpty ? existingReply : presets.first.text,
     );
-    final body = Uri.encodeComponent(_buildDispatchSmsMessage(c));
-    final mailUri = Uri.parse('mailto:$email?subject=$subject&body=$body');
-    await Clipboard.setData(ClipboardData(text: email));
-    try {
-      if (await canLaunchUrl(mailUri)) {
-        await launchUrl(mailUri, mode: LaunchMode.externalApplication);
-      }
-    } catch (_) {}
+    int? selectedPreset = existingReply.isNotEmpty ? null : 0;
+    bool alsoMarkAssisted = false;
+    String? msgError;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(
+                Icons.send_to_mobile_rounded,
+                color: Colors.teal.shade700,
+                size: 22,
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('Send Live Rescue Update'),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'To: $authorName • $hhName',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  const Text(
+                    'Delivers a high-priority Web Push alert directly to this household\'s phones and displays a live Manila DRRMO banner inside their app.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.mutedSlate),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '1-Tap Dispatch Presets:',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.teal.shade700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: List.generate(presets.length, (i) {
+                      final isSel = selectedPreset == i;
+                      return ChoiceChip(
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        selected: isSel,
+                        selectedColor: Colors.teal.shade700,
+                        label: Text(
+                          presets[i].label,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight:
+                                isSel ? FontWeight.w700 : FontWeight.w500,
+                            color: isSel ? Colors.white : null,
+                          ),
+                        ),
+                        onSelected: (_) {
+                          setDialogState(() {
+                            selectedPreset = i;
+                            msgCtrl.text = presets[i].text;
+                            msgError = null;
+                          });
+                        },
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: msgCtrl,
+                    maxLines: 3,
+                    maxLength: 380,
+                    onChanged: (_) {
+                      if (selectedPreset != null || msgError != null) {
+                        setDialogState(() {
+                          selectedPreset = null;
+                          msgError = null;
+                        });
+                      }
+                    },
+                    decoration: InputDecoration(
+                      labelText: 'Direct Rescue Message *',
+                      hintText:
+                          'Enter clear evacuation or rescue instructions...',
+                      errorText: msgError,
+                    ),
+                  ),
+                  if (!isAlreadyAck) ...[
+                    const SizedBox(height: 4),
+                    CheckboxListTile(
+                      value: alsoMarkAssisted,
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: const Text(
+                        'Also mark as Assisted (clears active SOS siren)',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      onChanged: (v) =>
+                          setDialogState(() => alsoMarkAssisted = v ?? false),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.teal.shade700,
+                foregroundColor: Colors.white,
+              ),
+              icon: const Icon(Icons.send_rounded, size: 16),
+              label: const Text('Send Update Now'),
+              onPressed: () {
+                if (msgCtrl.text.trim().isEmpty) {
+                  setDialogState(
+                    () => msgError = 'Please enter a rescue update message.',
+                  );
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final replyText = msgCtrl.text.trim();
+    Future.delayed(const Duration(milliseconds: 350), msgCtrl.dispose);
+    if (confirmed != true || replyText.isEmpty || !mounted) return;
+
+    final auth = context.read<AuthProvider>();
+    final res = await auth.acknowledgeCheckin(
+      id: id,
+      acknowledged: (!isAlreadyAck && alsoMarkAssisted) ? true : null,
+      dispatchReply: replyText,
+      adminCode: _activeAdminCode.isNotEmpty ? _activeAdminCode : null,
+    );
     if (!mounted) return;
-    _showSnack('Opened email for $name ($email copied to clipboard).');
+    if (res.ok) {
+      if (alsoMarkAssisted) {
+        setState(() => _selectedTriageCheckinId = null);
+      }
+      final pushInfo = res.pushSent > 0
+          ? 'Web Push delivered to ${res.pushSent} household device${res.pushSent == 1 ? '' : 's'}!'
+          : 'Live in-app banner updated (0 background push devices subscribed).';
+      _showSnack('Rescue update sent to $authorName — $pushInfo');
+      await _loadOverview(silent: true);
+    } else {
+      _showSnack(res.error ?? 'Could not send rescue update.', isError: true);
+    }
   }
 
   void _focusCheckinOnTriageMap(Map<String, dynamic> c) {
@@ -4927,6 +5132,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 final homeAddress = (c['homeAddress'] ?? '').toString().trim();
                 final contactPhone =
                     (c['contactPhone'] ?? '').toString().trim();
+                final dispatchReply =
+                    (c['dispatchReply'] ?? '').toString().trim();
+                final dispatchRepliedBy =
+                    (c['dispatchRepliedBy'] ?? 'Manila DRRMO').toString().trim();
+                final dispatchRepliedAt = DateTime.tryParse(
+                  (c['dispatchRepliedAt'] ?? '').toString(),
+                );
                 final isUrgentPending = (isHelp || st.contains('EVAC')) && !isAck;
                 final elapsed = _formatCheckinElapsed(
                   ts,
@@ -5116,6 +5328,50 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                       ],
                                     ),
                                   ],
+                                  if (dispatchReply.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 7,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.teal
+                                            .withAlpha(isDark ? 42 : 16),
+                                        borderRadius: BorderRadius.circular(9),
+                                        border: Border.all(
+                                          color: Colors.teal.shade600
+                                              .withAlpha(110),
+                                        ),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Latest Rescue Update • $dispatchRepliedBy${dispatchRepliedAt != null ? ' (${DateFormat('h:mm a').format(dispatchRepliedAt.toLocal())})' : ''}',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w800,
+                                              color: isDark
+                                                  ? Colors.tealAccent
+                                                  : Colors.teal.shade800,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            dispatchReply,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: headingColor,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                   if (isAck) ...[
                                     const SizedBox(height: 4),
                                     Text(
@@ -5186,24 +5442,33 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                 },
                               ),
                             ],
-                            if (authorEmail.isNotEmpty)
-                              OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size(0, 36),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
+                            FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.teal
+                                    .withAlpha(isDark ? 55 : 24),
+                                foregroundColor: isDark
+                                    ? Colors.tealAccent
+                                    : Colors.teal.shade800,
+                                minimumSize: const Size(0, 36),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
                                 ),
-                                icon: const Icon(
-                                  Icons.email_outlined,
-                                  size: 16,
-                                ),
-                                label: const Text(
-                                  'Email',
-                                  style: TextStyle(fontSize: 12.5),
-                                ),
-                                onPressed: () => _emailResidentWithFeedback(c),
                               ),
+                              icon: const Icon(
+                                Icons.send_to_mobile_rounded,
+                                size: 16,
+                              ),
+                              label: Text(
+                                dispatchReply.isNotEmpty
+                                    ? 'Update Reply'
+                                    : 'Rescue Update',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              onPressed: () => _showRescueUpdateDialog(c),
+                            ),
                             if (householdRecord != null)
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
@@ -5829,7 +6094,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   final st = (sc['status'] ?? '').toString().toUpperCase();
                   final isHelp = st.contains('ASSIST') || st.contains('HELP');
                   final phone = (sc['contactPhone'] ?? '').toString().trim();
-                  final email = (sc['authorEmail'] ?? '').toString().trim();
+                  final scReply =
+                      (sc['dispatchReply'] ?? '').toString().trim();
                   final addr = (sc['homeAddress'] ?? '').toString().trim();
                   final scHousehold = _findHouseholdForCheckin(sc);
                   final scNearest =
@@ -5899,6 +6165,22 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                               ),
                             ),
                           ),
+                        if (scReply.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'Last Rescue Update: $scReply',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? Colors.tealAccent
+                                    : Colors.teal.shade800,
+                              ),
+                            ),
+                          ),
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,
@@ -5945,24 +6227,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                 ),
                               ),
                             ],
-                            if (email.isNotEmpty)
-                              OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size(0, 34),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
+                            FilledButton.tonalIcon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.teal
+                                    .withAlpha(isDark ? 55 : 24),
+                                foregroundColor: isDark
+                                    ? Colors.tealAccent
+                                    : Colors.teal.shade800,
+                                minimumSize: const Size(0, 34),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
                                 ),
-                                icon: const Icon(
-                                  Icons.email_outlined,
-                                  size: 15,
-                                ),
-                                label: const Text(
-                                  'Email',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                                onPressed: () => _emailResidentWithFeedback(sc),
                               ),
+                              icon: const Icon(
+                                Icons.send_to_mobile_rounded,
+                                size: 15,
+                              ),
+                              label: const Text(
+                                'Rescue Update',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              onPressed: () => _showRescueUpdateDialog(sc),
+                            ),
                             if (scHousehold != null)
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(

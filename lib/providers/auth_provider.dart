@@ -734,12 +734,14 @@ class AuthProvider extends ChangeNotifier {
     );
   }
 
-  Future<({bool ok, Map<String, dynamic>? checkin, String? error})>
+  Future<({bool ok, Map<String, dynamic>? checkin, int pushSent, String? error})>
       acknowledgeCheckin({
     required String id,
-    required bool acknowledged,
+    bool? acknowledged,
+    String? dispatchReply,
     String? adminCode,
   }) async {
+    final cleanReply = dispatchReply?.trim() ?? '';
     final res = await _api.request(
       'PATCH',
       '/admin/checkins/${Uri.encodeComponent(id)}',
@@ -747,20 +749,39 @@ class AuthProvider extends ChangeNotifier {
       headers: adminCode != null && adminCode.trim().isNotEmpty
           ? {'x-admin-code': adminCode.trim()}
           : null,
-      body: {'acknowledged': acknowledged},
+      body: {
+        if (acknowledged != null) 'acknowledged': acknowledged,
+        if (cleanReply.isNotEmpty) 'dispatchReply': cleanReply,
+      },
     );
     if (res.ok && res.data?['checkin'] is Map) {
       return (
         ok: true,
         checkin: Map<String, dynamic>.from(res.data!['checkin']),
+        pushSent: ((res.data?['pushSent'] ?? 0) as num).toInt(),
         error: null,
       );
     }
     return (
       ok: false,
       checkin: null,
+      pushSent: 0,
       error: res.error ?? 'Could not update check-in status.',
     );
+  }
+
+  Future<List<Map<String, dynamic>>?> fetchHouseholdCheckins() async {
+    if (!isAuthenticated || isAdmin || !hasCloudEndpoint || !isDeviceOnline()) {
+      return null;
+    }
+    final res = await _api.request('GET', '/checkins', token: _token);
+    if (res.ok && res.data?['checkins'] is List) {
+      return (res.data!['checkins'] as List<dynamic>)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return null;
   }
 
   Future<List<Map<String, dynamic>>?> fetchPublicAdvisories() async {

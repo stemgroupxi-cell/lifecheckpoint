@@ -101,6 +101,7 @@ export interface DataStore {
     authorName: string;
     status: string;
     note: string;
+    contactPhone?: string;
     latitude: number | null;
     longitude: number | null;
   }): Promise<SafetyCheckinRecord>;
@@ -108,7 +109,8 @@ export interface DataStore {
   acknowledgeCheckin(
     id: string,
     acknowledgedBy: string,
-    acknowledged: boolean,
+    acknowledged?: boolean,
+    dispatchReply?: string,
   ): Promise<SafetyCheckinRecord | null>;
 
   getShelters(householdId?: string | null): Promise<EvacuationCenterRecord[]>;
@@ -179,6 +181,9 @@ export interface DataStore {
   getHouseholdAndAdminPushSubscriptions(
     householdId: string,
     excludeUserId: string | null,
+  ): Promise<PushSubscriptionRecord[]>;
+  getHouseholdPushSubscriptions(
+    householdId: string,
   ): Promise<PushSubscriptionRecord[]>;
 
   getFloodCorridors(): Promise<FloodCorridorRecord[]>;
@@ -307,11 +312,15 @@ function mapCheckinRow(row: Record<string, unknown>): SafetyCheckinRecord {
     authorName: String(row.author_name ?? 'Household Member'),
     status: String(row.status),
     note: String(row.note ?? ''),
+    contactPhone: String(row.contact_phone ?? '').trim(),
     latitude: row.latitude != null ? Number(row.latitude) : null,
     longitude: row.longitude != null ? Number(row.longitude) : null,
     timestamp: toIso(row.created_at),
     acknowledgedAt: row.acknowledged_at ? toIso(row.acknowledged_at) : null,
     acknowledgedBy: row.acknowledged_by ? String(row.acknowledged_by) : null,
+    dispatchReply: String(row.dispatch_reply ?? '').trim(),
+    dispatchRepliedAt: row.dispatch_replied_at ? toIso(row.dispatch_replied_at) : null,
+    dispatchRepliedBy: row.dispatch_replied_by ? String(row.dispatch_replied_by) : null,
   };
 }
 
@@ -762,19 +771,22 @@ export class PostgresStore implements DataStore {
     authorName: string;
     status: string;
     note: string;
+    contactPhone?: string;
     latitude: number | null;
     longitude: number | null;
   }): Promise<SafetyCheckinRecord> {
     const sql = await ensureSchema();
+    const cleanPhone = (input.contactPhone ?? '').trim().slice(0, 40);
     const rows = await sql`
       INSERT INTO safety_checkins (
-        household_id, user_id, author_name, status, note, latitude, longitude
+        household_id, user_id, author_name, status, note, contact_phone, latitude, longitude
       ) VALUES (
         ${input.householdId},
         ${input.userId},
         ${input.authorName},
         ${input.status},
         ${input.note},
+        ${cleanPhone},
         ${input.latitude},
         ${input.longitude}
       )
@@ -797,22 +809,65 @@ export class PostgresStore implements DataStore {
   async acknowledgeCheckin(
     id: string,
     acknowledgedBy: string,
-    acknowledged: boolean,
+    acknowledged?: boolean,
+    dispatchReply?: string,
   ): Promise<SafetyCheckinRecord | null> {
     const sql = await ensureSchema();
-    const rows = acknowledged
-      ? await sql`
-          UPDATE safety_checkins
-          SET acknowledged_at = NOW(), acknowledged_by = ${acknowledgedBy}
-          WHERE id = ${id}
-          RETURNING *
-        `
-      : await sql`
-          UPDATE safety_checkins
-          SET acknowledged_at = NULL, acknowledged_by = NULL
-          WHERE id = ${id}
-          RETURNING *
-        `;
+    const cleanReply =
+      typeof dispatchReply === 'string' && dispatchReply.trim().length > 0
+        ? dispatchReply.trim().slice(0, 400)
+        : null;
+    let rows: Record<string, unknown>[];
+    if (acknowledged === true && cleanReply) {
+      rows = await sql`
+        UPDATE safety_checkins
+        SET acknowledged_at = NOW(),
+            acknowledged_by = ${acknowledgedBy},
+            dispatch_reply = ${cleanReply},
+            dispatch_replied_at = NOW(),
+            dispatch_replied_by = ${acknowledgedBy}
+        WHERE id = ${id}
+        RETURNING *
+      `;
+    } else if (acknowledged === true) {
+      rows = await sql`
+        UPDATE safety_checkins
+        SET acknowledged_at = NOW(), acknowledged_by = ${acknowledgedBy}
+        WHERE id = ${id}
+        RETURNING *
+      `;
+    } else if (acknowledged === false && cleanReply) {
+      rows = await sql`
+        UPDATE safety_checkins
+        SET acknowledged_at = NULL,
+            acknowledged_by = NULL,
+            dispatch_reply = ${cleanReply},
+            dispatch_replied_at = NOW(),
+            dispatch_replied_by = ${acknowledgedBy}
+        WHERE id = ${id}
+        RETURNING *
+      `;
+    } else if (acknowledged === false) {
+      rows = await sql`
+        UPDATE safety_checkins
+        SET acknowledged_at = NULL, acknowledged_by = NULL
+        WHERE id = ${id}
+        RETURNING *
+      `;
+    } else if (cleanReply) {
+      rows = await sql`
+        UPDATE safety_checkins
+        SET dispatch_reply = ${cleanReply},
+            dispatch_replied_at = NOW(),
+            dispatch_replied_by = ${acknowledgedBy}
+        WHERE id = ${id}
+        RETURNING *
+      `;
+    } else {
+      rows = await sql`
+        SELECT * FROM safety_checkins WHERE id = ${id} LIMIT 1
+      `;
+    }
     return rows.length > 0 ? mapCheckinRow(rows[0]) : null;
   }
 
@@ -1219,7 +1274,7 @@ export class PostgresStore implements DataStore {
               COALESCE(h.name, 'Household') AS household_name,
               COALESCE(u.email, '') AS author_email,
               COALESCE(h.plan_json->>'homeAddress', '') AS home_address,
-              COALESCE(h.plan_json->'personalContacts'->0->>'phoneNumber', '') AS contact_phone
+              COALESCE(h.plan_json->'personalContacts'->0->>'phoneNumber', '') AS plan_contact_phone
             FROM safety_checkins c
             LEFT JOIN households h ON h.id = c.household_id
             LEFT JOIN users u ON u.id = c.user_id
@@ -1346,13 +1401,17 @@ export class PostgresStore implements DataStore {
       };
     });
 
-    const recentCheckins: AdminCheckinItem[] = checkinRows.map((row) => ({
-      ...mapCheckinRow(row),
-      householdName: String(row.household_name ?? 'Household'),
-      authorEmail: String(row.author_email ?? '').trim(),
-      homeAddress: String(row.home_address ?? '').trim().slice(0, 200),
-      contactPhone: String(row.contact_phone ?? '').trim().slice(0, 40),
-    }));
+    const recentCheckins: AdminCheckinItem[] = checkinRows.map((row) => {
+      const base = mapCheckinRow(row);
+      const fallbackPhone = String(row.plan_contact_phone ?? '').trim();
+      return {
+        ...base,
+        householdName: String(row.household_name ?? 'Household'),
+        authorEmail: String(row.author_email ?? '').trim(),
+        homeAddress: String(row.home_address ?? '').trim().slice(0, 200),
+        contactPhone: (base.contactPhone || fallbackPhone).slice(0, 40),
+      };
+    });
 
     return {
       counts: {
@@ -1510,6 +1569,29 @@ export class PostgresStore implements DataStore {
           ORDER BY ps.updated_at DESC
           LIMIT 200
         `;
+    return rows.map((row) => ({
+      endpoint: String(row.endpoint),
+      p256dh: String(row.p256dh),
+      auth: String(row.auth),
+      userId: row.user_id ? String(row.user_id) : null,
+      createdAt: toIso(row.created_at),
+      updatedAt: toIso(row.updated_at),
+    }));
+  }
+
+  async getHouseholdPushSubscriptions(
+    householdId: string,
+  ): Promise<PushSubscriptionRecord[]> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      SELECT ps.endpoint, ps.p256dh, ps.auth, ps.user_id, ps.created_at, ps.updated_at
+      FROM push_subscriptions ps
+      INNER JOIN users u ON u.id = ps.user_id
+      WHERE u.household_id = ${householdId}
+        AND u.role = 'household'
+      ORDER BY ps.updated_at DESC
+      LIMIT 100
+    `;
     return rows.map((row) => ({
       endpoint: String(row.endpoint),
       p256dh: String(row.p256dh),
@@ -2016,6 +2098,7 @@ export class InMemoryStore implements DataStore {
     authorName: string;
     status: string;
     note: string;
+    contactPhone?: string;
     latitude: number | null;
     longitude: number | null;
   }): Promise<SafetyCheckinRecord> {
@@ -2026,11 +2109,15 @@ export class InMemoryStore implements DataStore {
       authorName: input.authorName,
       status: input.status,
       note: input.note,
+      contactPhone: (input.contactPhone ?? '').trim().slice(0, 40),
       latitude: input.latitude,
       longitude: input.longitude,
       timestamp: new Date().toISOString(),
       acknowledgedAt: null,
       acknowledgedBy: null,
+      dispatchReply: '',
+      dispatchRepliedAt: null,
+      dispatchRepliedBy: null,
     };
     const list = this.checkinsByHousehold.get(input.householdId) ?? [];
     list.unshift(rec);
@@ -2045,13 +2132,28 @@ export class InMemoryStore implements DataStore {
   async acknowledgeCheckin(
     id: string,
     acknowledgedBy: string,
-    acknowledged: boolean,
+    acknowledged?: boolean,
+    dispatchReply?: string,
   ): Promise<SafetyCheckinRecord | null> {
+    const cleanReply =
+      typeof dispatchReply === 'string' && dispatchReply.trim().length > 0
+        ? dispatchReply.trim().slice(0, 400)
+        : null;
     for (const list of this.checkinsByHousehold.values()) {
       const found = list.find((c) => c.id === id);
       if (found) {
-        found.acknowledgedAt = acknowledged ? new Date().toISOString() : null;
-        found.acknowledgedBy = acknowledged ? acknowledgedBy : null;
+        if (acknowledged === true) {
+          found.acknowledgedAt = new Date().toISOString();
+          found.acknowledgedBy = acknowledgedBy;
+        } else if (acknowledged === false) {
+          found.acknowledgedAt = null;
+          found.acknowledgedBy = null;
+        }
+        if (cleanReply) {
+          found.dispatchReply = cleanReply;
+          found.dispatchRepliedAt = new Date().toISOString();
+          found.dispatchRepliedBy = acknowledgedBy;
+        }
         return found;
       }
     }
@@ -2262,7 +2364,7 @@ export class InMemoryStore implements DataStore {
           householdName: hhName,
           authorEmail: author?.email ?? '',
           homeAddress: hhAddress,
-          contactPhone,
+          contactPhone: (c.contactPhone || contactPhone).trim().slice(0, 40),
         });
       }
     }
@@ -2459,6 +2561,20 @@ export class InMemoryStore implements DataStore {
       if (u.role === 'admin') {
         targetUserIds.add(u.id);
       } else if (u.householdId === householdId && u.id !== excludeUserId) {
+        targetUserIds.add(u.id);
+      }
+    }
+    return [...this.pushSubscriptions.values()]
+      .filter((s) => s.userId != null && targetUserIds.has(s.userId))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async getHouseholdPushSubscriptions(
+    householdId: string,
+  ): Promise<PushSubscriptionRecord[]> {
+    const targetUserIds = new Set<string>();
+    for (const u of this.users.values()) {
+      if (u.role === 'household' && u.householdId === householdId) {
         targetUserIds.add(u.id);
       }
     }

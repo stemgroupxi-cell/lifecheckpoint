@@ -111,7 +111,13 @@ export async function ensureSchema(): Promise<SqlClient> {
               WHERE table_schema = 'public'
                 AND table_name = 'iso_evaluations'
                 AND column_name = 'respondent_role'
-            ) AS has_eval_role_col
+            ) AS has_eval_role_col,
+            EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'safety_checkins'
+                AND column_name = 'dispatch_reply'
+            ) AS has_checkin_dispatch_cols
         `;
 
         const c0 = fastCheck[0];
@@ -123,7 +129,8 @@ export async function ensureSchema(): Promise<SqlClient> {
           c0?.has_audit_logs &&
           c0?.has_auth_hardening_cols &&
           c0?.has_occupancy_col &&
-          c0?.has_eval_role_col,
+          c0?.has_eval_role_col &&
+          c0?.has_checkin_dispatch_cols,
         );
 
         if (!allReady) {
@@ -155,7 +162,13 @@ export async function ensureSchema(): Promise<SqlClient> {
                   WHERE table_schema = 'public'
                     AND table_name = 'iso_evaluations'
                     AND column_name = 'respondent_role'
-                ) AS has_eval_role_col
+                ) AS has_eval_role_col,
+                EXISTS (
+                  SELECT 1 FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'safety_checkins'
+                    AND column_name = 'dispatch_reply'
+                ) AS has_checkin_dispatch_cols
             `;
             if (!check[0]?.ready) {
               await runBootstrap(q);
@@ -180,6 +193,15 @@ export async function ensureSchema(): Promise<SqlClient> {
                 await q`
                   ALTER TABLE iso_evaluations
                     ADD COLUMN IF NOT EXISTS respondent_role TEXT NOT NULL DEFAULT 'resident'
+                `;
+              }
+              if (!check[0]?.has_checkin_dispatch_cols) {
+                await q`
+                  ALTER TABLE safety_checkins
+                    ADD COLUMN IF NOT EXISTS contact_phone TEXT NOT NULL DEFAULT '',
+                    ADD COLUMN IF NOT EXISTS dispatch_reply TEXT NOT NULL DEFAULT '',
+                    ADD COLUMN IF NOT EXISTS dispatch_replied_at TIMESTAMPTZ NULL,
+                    ADD COLUMN IF NOT EXISTS dispatch_replied_by TEXT NULL
                 `;
               }
               if (!check[0]?.has_push_tables) {
@@ -405,18 +427,26 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
       author_name TEXT NOT NULL DEFAULT 'Household Member',
       status TEXT NOT NULL,
       note TEXT NOT NULL DEFAULT '',
+      contact_phone TEXT NOT NULL DEFAULT '',
       latitude DOUBLE PRECISION NULL,
       longitude DOUBLE PRECISION NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       acknowledged_at TIMESTAMPTZ NULL,
-      acknowledged_by TEXT NULL
+      acknowledged_by TEXT NULL,
+      dispatch_reply TEXT NOT NULL DEFAULT '',
+      dispatch_replied_at TIMESTAMPTZ NULL,
+      dispatch_replied_by TEXT NULL
     )
   `;
 
   await sql`
     ALTER TABLE safety_checkins
+      ADD COLUMN IF NOT EXISTS contact_phone TEXT NOT NULL DEFAULT '',
       ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ NULL,
-      ADD COLUMN IF NOT EXISTS acknowledged_by TEXT NULL
+      ADD COLUMN IF NOT EXISTS acknowledged_by TEXT NULL,
+      ADD COLUMN IF NOT EXISTS dispatch_reply TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS dispatch_replied_at TIMESTAMPTZ NULL,
+      ADD COLUMN IF NOT EXISTS dispatch_replied_by TEXT NULL
   `;
 
   await sql`

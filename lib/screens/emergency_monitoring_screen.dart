@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import '../models/emergency_contact.dart';
 import '../providers/auth_provider.dart';
 import '../providers/emergency_provider.dart';
 import '../providers/monitoring_provider.dart';
 import '../providers/settings_provider.dart';
+import '../utils/action_feedback.dart';
 import '../utils/app_theme.dart';
 import '../utils/pwa_bridge.dart';
 import '../widgets/advisory_banner.dart';
@@ -424,6 +426,121 @@ class EmergencyMonitoringScreen extends StatelessWidget {
               ),
               const SizedBox(height: 14),
 
+              // 2b. Live Manila DRRMO Rescue Update (Direct Dispatch Reply to this Household)
+              if (mon.latestActiveDispatchReply != null) ...[
+                Builder(
+                  builder: (_) {
+                    final r = mon.latestActiveDispatchReply!;
+                    final replyText = (r['dispatchReply'] ?? '').trim();
+                    final replyBy =
+                        (r['dispatchRepliedBy'] ?? 'Manila DRRMO').trim();
+                    final replyAt =
+                        DateTime.tryParse(r['dispatchRepliedAt'] ?? '');
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Colors.teal.withAlpha(isDark ? 48 : 18),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: Colors.teal.shade600.withAlpha(165),
+                          width: 1.4,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(7),
+                                decoration: BoxDecoration(
+                                  color: Colors.teal.shade700,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: const Icon(
+                                  Icons.support_agent_rounded,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      isFil
+                                          ? 'DIREKTANG TUGON NG MANILA DRRMO'
+                                          : 'MANILA DRRMO RESCUE UPDATE',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: 0.3,
+                                        color: isDark
+                                            ? Colors.tealAccent
+                                            : Colors.teal.shade800,
+                                      ),
+                                    ),
+                                    Text(
+                                      '$replyBy${replyAt != null ? ' • ${DateFormat('MMM d, h:mm a').format(replyAt.toLocal())}' : ''}',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: subtleText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            replyText,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: headingColor,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: isDark
+                                  ? Colors.tealAccent
+                                  : Colors.teal.shade800,
+                              side: BorderSide(
+                                color: Colors.teal.shade600.withAlpha(140),
+                              ),
+                              minimumSize: const Size(0, 36),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
+                            ),
+                            icon: const Icon(Icons.call_rounded, size: 16),
+                            label: Text(
+                              isFil
+                                  ? 'Tawagan ang Manila DRRMO (02) 8568-6909'
+                                  : 'Call Manila DRRMO (02) 8568-6909',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onPressed: () => ActionFeedback.callWithFeedback(
+                              context,
+                              emergency,
+                              '(02) 8568-6909',
+                              'Manila DRRMO',
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
+
               // 3. 1-Tap Family Safety Check-In Card
               Card(
                 child: Padding(
@@ -626,6 +743,53 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                                           style: TextStyle(
                                             fontSize: 13.5,
                                             color: subtleText,
+                                          ),
+                                        ),
+                                      if ((entry['dispatchReply'] ?? '')
+                                          .trim()
+                                          .isNotEmpty)
+                                        Container(
+                                          margin: const EdgeInsets.only(top: 6),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 7,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.teal
+                                                .withAlpha(isDark ? 45 : 18),
+                                            borderRadius:
+                                                BorderRadius.circular(9),
+                                            border: Border.all(
+                                              color: Colors.teal.shade600
+                                                  .withAlpha(110),
+                                            ),
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                isFil
+                                                    ? 'Tugon ng ${(entry['dispatchRepliedBy'] ?? 'Manila DRRMO').trim()}:'
+                                                    : 'Rescue Update from ${(entry['dispatchRepliedBy'] ?? 'Manila DRRMO').trim()}:',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: isDark
+                                                      ? Colors.tealAccent
+                                                      : Colors.teal.shade800,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                entry['dispatchReply']!.trim(),
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: headingColor,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       if (isAssisted && ackBy.isNotEmpty)
@@ -1348,6 +1512,11 @@ class EmergencyMonitoringScreen extends StatelessWidget {
               ? 'Kailangan ng tulong o gamit sa aming lokasyon.'
               : 'Need assistance or supplies at our current location.'),
     );
+    final phoneCtrl = TextEditingController(
+      text: emergency.personalContacts.isNotEmpty
+          ? emergency.personalContacts.first.phoneNumber
+          : '',
+    );
 
     List<({String label, String text})> presetsFor(String status) {
       if (status == 'NEED ASSISTANCE') {
@@ -1644,6 +1813,24 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                         labelText: isFil ? 'Mensahe (Opsyonal)' : 'Note (Optional)',
                       ),
                     ),
+                    if (selectedStatus != 'SAFE') ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: InputDecoration(
+                          labelText: isFil
+                              ? 'Mobile Number para Matawagan (Opsyonal)'
+                              : 'Callback Mobile Number (Optional)',
+                          hintText: '0917-123-4567',
+                          prefixIcon: const Icon(Icons.phone_outlined, size: 19),
+                          helperText: isFil
+                              ? 'Para matawagan o ma-text ka agad ng Manila DRRMO.'
+                              : 'So Manila DRRMO can Call or SMS you directly.',
+                          helperMaxLines: 2,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1658,11 +1845,28 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                     foregroundColor: Colors.white,
                   ),
                   onPressed: () {
+                    final phone =
+                        selectedStatus != 'SAFE' ? phoneCtrl.text.trim() : '';
+                    if (phone.isNotEmpty && em.personalContacts.isEmpty) {
+                      em.addPersonalContact(
+                        EmergencyContact(
+                          id: 'sos_callback_${DateTime.now().millisecondsSinceEpoch}',
+                          name: (auth.fullName ?? 'Household Mobile').trim(),
+                          agencyOrRelationship: isFil
+                              ? 'Sariling Mobile (SOS Callback)'
+                              : 'Household Mobile (SOS Callback)',
+                          phoneNumber: phone,
+                          category: ContactCategory.familyAndPersonal,
+                          isDefault: false,
+                        ),
+                      );
+                    }
                     mon.addSafetyCheckIn(
                       selectedStatus,
                       noteCtrl.text.trim(),
                       latitude: em.userLat,
                       longitude: em.userLng,
+                      contactPhone: phone.isNotEmpty ? phone : null,
                       authorName: auth.fullName ?? 'Family Member',
                     );
                     Navigator.pop(ctx);
@@ -1675,7 +1879,10 @@ class EmergencyMonitoringScreen extends StatelessWidget {
         ),
       ),
     ).then((_) {
-      Future.delayed(const Duration(milliseconds: 400), noteCtrl.dispose);
+      Future.delayed(const Duration(milliseconds: 400), () {
+        noteCtrl.dispose();
+        phoneCtrl.dispose();
+      });
     });
   }
 }

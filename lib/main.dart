@@ -126,6 +126,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       final emergency = context.read<EmergencyProvider>();
       monitoring.refreshAdvisoriesOnly(notify: true, detectNew: true);
       monitoring.refreshFloodCorridors(notify: true);
+      monitoring.refreshCheckinsOnly(notify: true, detectNewReply: true);
       emergency.refreshPublicShelters();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -149,11 +150,50 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       monitoring.telemetryProxyFetcher = auth.fetchTelemetryProxy;
       monitoring.advisoriesFetcher = auth.fetchPublicAdvisories;
       monitoring.floodCorridorsFetcher = auth.fetchFloodCorridors;
+      monitoring.checkinsFetcher = auth.fetchHouseholdCheckins;
       monitoring.pushPublicKeyFetcher = auth.fetchPushPublicKey;
       monitoring.pushSubscriber = auth.registerPushSubscription;
       monitoring.pushUnsubscriber = auth.unregisterPushSubscription;
       monitoring.onCheckinAdded =
           (checkin) => auth.enqueueMutation('add_checkin', checkin);
+      monitoring.onNewDispatchReplyReceived = (checkin) {
+        if (!mounted) return;
+        final currentAuth = context.read<AuthProvider>();
+        if (currentAuth.isAdmin) return;
+        final isFil = context.read<SettingsProvider>().isFilipino;
+        final reply = (checkin['dispatchReply'] ?? '').trim();
+        if (reply.isEmpty) return;
+        final by = (checkin['dispatchRepliedBy'] ?? 'Manila DRRMO').trim();
+
+        if (monitoring.liveAlertsEnabled) {
+          showBrowserNotification(
+            title: isFil
+                ? 'TUGON MULA SA MANILA DRRMO'
+                : 'MANILA DRRMO RESCUE UPDATE',
+            body: '$reply — $by',
+            tag: 'dispatch-${checkin['id'] ?? 'latest'}',
+          );
+          playAlertChime(isCritical: true);
+        }
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 9),
+            backgroundColor: Colors.teal.shade800,
+            content: Text(
+              '${isFil ? 'Tugon ng Manila DRRMO' : 'Manila DRRMO Rescue Update'}: $reply',
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            action: SnackBarAction(
+              label: isFil ? 'Tingnan' : 'View',
+              textColor: Colors.white,
+              onPressed: () => _onNavigateTab(2),
+            ),
+          ),
+        );
+      };
       monitoring.onNewAdvisoryReceived = (advisory) {
         if (!mounted) return;
         final currentAuth = context.read<AuthProvider>();
@@ -198,6 +238,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       };
       monitoring.refreshAdvisoriesOnly();
       monitoring.refreshFloodCorridors();
+      monitoring.refreshCheckinsOnly();
       emergency.refreshPublicShelters();
       if (monitoring.liveAlertsEnabled) {
         monitoring.ensureWebPushSubscribed();

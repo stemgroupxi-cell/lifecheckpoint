@@ -1246,6 +1246,10 @@ export async function handleApiRequest(
         typeof body.status === 'string' ? body.status.trim().slice(0, 40) : '';
       const note =
         typeof body.note === 'string' ? body.note.trim().slice(0, 500) : '';
+      const contactPhone =
+        typeof body.contactPhone === 'string'
+          ? body.contactPhone.trim().slice(0, 40)
+          : '';
       if (!status) return json({ error: 'status is required.' }, 400);
 
       const record = await store.addCheckin({
@@ -1254,6 +1258,7 @@ export async function handleApiRequest(
         authorName: claims.fullName,
         status,
         note,
+        contactPhone,
         latitude: typeof body.latitude === 'number' ? body.latitude : null,
         longitude: typeof body.longitude === 'number' ? body.longitude : null,
       });
@@ -1279,6 +1284,9 @@ export async function handleApiRequest(
               record.latitude != null && record.longitude != null
                 ? ` • GPS: ${record.latitude.toFixed(4)}, ${record.longitude.toFixed(4)}`
                 : '';
+            const phoneText = record.contactPhone
+              ? ` • Callback: ${record.contactPhone}`
+              : '';
             const householdLabel = hh?.name ? ` (${hh.name})` : '';
             const isSos =
               upperStatus.includes('ASSIST') ||
@@ -1288,7 +1296,7 @@ export async function handleApiRequest(
               title: isSos
                 ? `FAMILY SOS: ${record.authorName}${householdLabel}`
                 : `FAMILY EVACUATING: ${record.authorName}${householdLabel}`,
-              body: `${note || status}${gpsText}`,
+              body: `${note || status}${phoneText}${gpsText}`,
               severity: isSos ? 'critical' : 'warning',
               tag: `checkin-${record.id}`,
               url: './',
@@ -1497,22 +1505,85 @@ export async function handleApiRequest(
         return json({ error: 'Valid check-in id is required.' }, 400);
       }
       const body = await parseJsonBody(req);
-      const acknowledged = body.acknowledged !== false;
+      const acknowledged =
+        typeof body.acknowledged === 'boolean' ? body.acknowledged : undefined;
+      const dispatchReply =
+        typeof body.dispatchReply === 'string'
+          ? body.dispatchReply.trim().slice(0, 400)
+          : undefined;
+      if (acknowledged === undefined && (!dispatchReply || dispatchReply.length === 0)) {
+        return json(
+          { error: 'Provide either acknowledged (boolean) or dispatchReply (message).' },
+          400,
+        );
+      }
+      const actorName = claims?.fullName || 'Manila DRRMO Admin';
       const updated = await store.acknowledgeCheckin(
         id,
-        claims?.fullName || 'DRRM Admin',
+        actorName,
         acknowledged,
+        dispatchReply,
       );
       if (!updated) return json({ error: 'Check-in not found.' }, 404);
+
+      // Targeted W3C Web Push back to the distressed household's subscribed devices
+      let pushSent = 0;
+      if ((dispatchReply && dispatchReply.length > 0) || acknowledged === true) {
+        try {
+          const hhSubs = await store.getHouseholdPushSubscriptions(updated.householdId);
+          if (hhSubs.length > 0) {
+            const sender = opts?.sendWebPush ?? sendWebPushNotification;
+            const hasReply = Boolean(dispatchReply && dispatchReply.length > 0);
+            const pushPayload = {
+              title: hasReply
+                ? 'MANILA DRRMO RESCUE UPDATE'
+                : 'MANILA DRRMO — SOS ACKNOWLEDGED',
+              body: hasReply
+                ? `${dispatchReply} — ${actorName}`
+                : `${actorName} acknowledged your ${updated.status} check-in and is coordinating assistance.`,
+              severity: 'critical',
+              tag: `dispatch-${updated.id}`,
+              url: './',
+            };
+            const pushRes = await dispatchWebPushBatches(
+              hhSubs,
+              pushPayload,
+              store,
+              sender,
+              {
+                urgency: 'high',
+                ttlSeconds: 1800,
+                deadlineMs: 4000,
+              },
+            );
+            pushSent = pushRes.sent;
+          }
+        } catch {
+          // Non-fatal: dispatch reply & acknowledgement are already persisted in PostgreSQL
+        }
+      }
+
+      const auditAction =
+        dispatchReply && acknowledged === true
+          ? 'DISPATCH_AND_ASSIST_CHECKIN'
+          : dispatchReply
+            ? 'DISPATCH_REPLY_CHECKIN'
+            : acknowledged === true
+              ? 'ACKNOWLEDGE_CHECKIN'
+              : 'REOPEN_CHECKIN';
+      const auditSummary = dispatchReply
+        ? `Sent DRRM rescue update to ${updated.authorName}${acknowledged === true ? ' & marked assisted' : ''}: "${dispatchReply.slice(0, 120)}" (push sent: ${pushSent})`
+        : `${acknowledged ? 'Marked assisted' : 'Reopened'} ${updated.status} check-in from ${updated.authorName}`;
+
       await logAdminAction(
         store,
         claims,
-        acknowledged ? 'ACKNOWLEDGE_CHECKIN' : 'REOPEN_CHECKIN',
+        auditAction,
         'checkin',
         updated.id,
-        `${acknowledged ? 'Marked assisted' : 'Reopened'} ${updated.status} check-in from ${updated.authorName}`,
+        auditSummary,
       );
-      return json({ checkin: updated });
+      return json({ checkin: updated, pushSent });
     }
 
     if (method === 'GET' && path === '/push/public-key') {
@@ -1917,6 +1988,9 @@ export async function handleApiRequest(
         'note',
         'latitude',
         'longitude',
+        'dispatch_reply',
+        'dispatch_replied_by',
+        'dispatch_replied_at_utc',
       ].join(',');
 
       const lines = overview.recentCheckins.map((c) =>
@@ -1935,6 +2009,9 @@ export async function handleApiRequest(
           c.note,
           c.latitude ?? '',
           c.longitude ?? '',
+          c.dispatchReply ?? '',
+          c.dispatchRepliedBy ?? '',
+          c.dispatchRepliedAt ?? '',
         ]
           .map(csvCell)
           .join(','),

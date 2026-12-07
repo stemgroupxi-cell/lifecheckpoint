@@ -286,22 +286,27 @@ class MonitoringProvider extends ChangeNotifier {
   double _lastLng = 120.9882;
 
   final Set<String> _knownAdvisoryIds = <String>{};
+  final Set<String> _knownDispatchReplyKeys = <String>{};
   bool _hasAdvisoryBaseline = false;
+  bool _hasDispatchReplyBaseline = false;
   bool _alertsEnabled = false;
   bool _webPushActive = false;
   bool _isPollingAdvisories = false;
   bool _isRefreshingCorridors = false;
+  bool _isRefreshingCheckins = false;
   Timer? _advisoryPollTimer;
 
   Future<Map<String, dynamic>?> Function(double lat, double lng)?
       telemetryProxyFetcher;
   Future<List<Map<String, dynamic>>?> Function()? advisoriesFetcher;
   Future<List<Map<String, dynamic>>> Function()? floodCorridorsFetcher;
+  Future<List<Map<String, dynamic>>?> Function()? checkinsFetcher;
   Future<String?> Function()? pushPublicKeyFetcher;
   Future<bool> Function(Map<String, dynamic> sub)? pushSubscriber;
   Future<bool> Function(String endpoint)? pushUnsubscriber;
   void Function(Map<String, dynamic> checkin)? onCheckinAdded;
   void Function(DrrmAdvisory advisory)? onNewAdvisoryReceived;
+  void Function(Map<String, String> checkin)? onNewDispatchReplyReceived;
 
   MonitoringProvider() {
     _loadCachedData();
@@ -315,6 +320,22 @@ class MonitoringProvider extends ChangeNotifier {
   List<DrrmAdvisory> get advisories => List.unmodifiable(_advisories);
   List<FloodCorridor> get floodCorridors => List.unmodifiable(_floodCorridors);
   List<Map<String, String>> get safetyLog => List.unmodifiable(_safetyLog);
+
+  /// Returns the latest household check-in containing a direct Manila DRRMO rescue reply
+  /// received within the last 24 hours so Home & Alerts can display it prominently.
+  Map<String, String>? get latestActiveDispatchReply {
+    final now = DateTime.now();
+    for (final entry in _safetyLog) {
+      final reply = (entry['dispatchReply'] ?? '').trim();
+      if (reply.isEmpty) continue;
+      final repliedAt = DateTime.tryParse(entry['dispatchRepliedAt'] ?? '') ??
+          DateTime.tryParse(entry['timestamp'] ?? '');
+      if (repliedAt == null || now.difference(repliedAt).inHours <= 24) {
+        return entry;
+      }
+    }
+    return null;
+  }
 
   bool get browserNotificationsSupported =>
       getBrowserNotificationPermission() != 'unsupported';
@@ -406,6 +427,9 @@ class MonitoringProvider extends ChangeNotifier {
       }
       if (!_isRefreshingCorridors) {
         refreshFloodCorridors(notify: true);
+      }
+      if (!_isRefreshingCheckins) {
+        refreshCheckinsOnly(notify: true, detectNewReply: true);
       }
     });
   }
@@ -544,6 +568,14 @@ class MonitoringProvider extends ChangeNotifier {
       if (logStr != null && logStr.isNotEmpty) {
         final decoded = json.decode(logStr) as List<dynamic>;
         _safetyLog = decoded.map((e) => Map<String, String>.from(e)).toList();
+        for (final entry in _safetyLog) {
+          final reply = (entry['dispatchReply'] ?? '').trim();
+          if (reply.isNotEmpty) {
+            _knownDispatchReplyKeys.add(
+              '${entry['id'] ?? ''}|${entry['dispatchRepliedAt'] ?? ''}|$reply',
+            );
+          }
+        }
       }
 
       final seenList = prefs.getStringList(_seenAdvisoriesKey);
@@ -829,6 +861,33 @@ class MonitoringProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> refreshCheckinsOnly({
+    bool notify = true,
+    bool detectNewReply = false,
+  }) async {
+    if (checkinsFetcher == null ||
+        _isRefreshingCheckins ||
+        !isDeviceOnline()) {
+      return;
+    }
+    _isRefreshingCheckins = true;
+    try {
+      final raw = await checkinsFetcher!();
+      if (raw != null && raw.isNotEmpty) {
+        await applyRemoteCheckins(
+          raw,
+          notify: notify,
+          detectNewReply: detectNewReply,
+        );
+      } else if (raw != null && !_hasDispatchReplyBaseline) {
+        _hasDispatchReplyBaseline = true;
+      }
+    } catch (_) {
+    } finally {
+      _isRefreshingCheckins = false;
+    }
+  }
+
   Future<void> _saveCache() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -848,14 +907,17 @@ class MonitoringProvider extends ChangeNotifier {
     String note, {
     double? latitude,
     double? longitude,
+    String? contactPhone,
     String authorName = 'Household Member',
   }) async {
     final ts = DateTime.now().toIso8601String();
+    final cleanPhone = (contactPhone ?? '').trim();
     _safetyLog.insert(0, {
       'status': status,
       'note': note,
       'authorName': authorName,
       'timestamp': ts,
+      if (cleanPhone.isNotEmpty) 'contactPhone': cleanPhone,
     });
     if (_safetyLog.length > 20) {
       _safetyLog = _safetyLog.sublist(0, 20);
@@ -869,15 +931,26 @@ class MonitoringProvider extends ChangeNotifier {
     onCheckinAdded?.call({
       'status': status,
       'note': note,
+      if (cleanPhone.isNotEmpty) 'contactPhone': cleanPhone,
       if (latitude != null) 'latitude': latitude,
       if (longitude != null) 'longitude': longitude,
     });
   }
 
-  Future<void> applyRemoteCheckins(List<Map<String, dynamic>> remote) async {
+  Future<void> applyRemoteCheckins(
+    List<Map<String, dynamic>> remote, {
+    bool notify = true,
+    bool detectNewReply = false,
+  }) async {
     if (remote.isEmpty) return;
     final combined = List<Map<String, String>>.from(_safetyLog);
+    final newlyReplied = <Map<String, String>>[];
+
     for (final r in remote) {
+      final reply = (r['dispatchReply'] ?? '').toString().trim();
+      final repliedAt = (r['dispatchRepliedAt'] ?? '').toString().trim();
+      final repliedBy = (r['dispatchRepliedBy'] ?? '').toString().trim();
+      final phone = (r['contactPhone'] ?? '').toString().trim();
       final entry = <String, String>{
         if (r['id'] != null) 'id': r['id'].toString(),
         'status': (r['status'] ?? 'SAFE').toString(),
@@ -885,11 +958,27 @@ class MonitoringProvider extends ChangeNotifier {
         'authorName': (r['authorName'] ?? 'Family').toString(),
         'timestamp':
             (r['timestamp'] ?? DateTime.now().toIso8601String()).toString(),
+        if (phone.isNotEmpty) 'contactPhone': phone,
         if (r['acknowledgedAt'] != null)
           'acknowledgedAt': r['acknowledgedAt'].toString(),
         if (r['acknowledgedBy'] != null)
           'acknowledgedBy': r['acknowledgedBy'].toString(),
+        if (reply.isNotEmpty) 'dispatchReply': reply,
+        if (repliedAt.isNotEmpty) 'dispatchRepliedAt': repliedAt,
+        if (repliedBy.isNotEmpty) 'dispatchRepliedBy': repliedBy,
       };
+
+      if (reply.isNotEmpty) {
+        final key = '${entry['id'] ?? ''}|$repliedAt|$reply';
+        if (!_hasDispatchReplyBaseline) {
+          _knownDispatchReplyKeys.add(key);
+        } else if (detectNewReply && !_knownDispatchReplyKeys.contains(key)) {
+          _knownDispatchReplyKeys.add(key);
+          newlyReplied.add(entry);
+        } else {
+          _knownDispatchReplyKeys.add(key);
+        }
+      }
 
       final rTime = DateTime.tryParse(entry['timestamp'] ?? '');
       final matchIdx = combined.indexWhere((existing) {
@@ -917,6 +1006,7 @@ class MonitoringProvider extends ChangeNotifier {
         combined.add(entry);
       }
     }
+    _hasDispatchReplyBaseline = true;
     combined
         .sort((a, b) => (b['timestamp'] ?? '').compareTo(a['timestamp'] ?? ''));
     _safetyLog = combined.take(20).toList();
@@ -924,11 +1014,17 @@ class MonitoringProvider extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_checkInLogKey, json.encode(_safetyLog));
     } catch (_) {}
-    notifyListeners();
+    if (notify) notifyListeners();
+
+    for (final item in newlyReplied) {
+      onNewDispatchReplyReceived?.call(item);
+    }
   }
 
   Future<void> clearLocalSafetyLog() async {
     _safetyLog = [];
+    _knownDispatchReplyKeys.clear();
+    _hasDispatchReplyBaseline = false;
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_checkInLogKey);

@@ -1454,3 +1454,169 @@ test('admin access code brute-force rate limit lockout and SitRep CSV exports', 
   assert.ok(actions.includes('EXPORT_CHECKINS_CSV'));
   assert.ok(actions.includes('FAILED_ADMIN_CODE'));
 });
+
+test('SOS callback phone capture and targeted DRRM Rescue Update Web Push + in-app reply flow', async () => {
+  const store = new InMemoryStore();
+
+  const makeKeys = () => {
+    const ecdh = createECDH('prime256v1');
+    ecdh.generateKeys();
+    const p256dh = ecdh
+      .getPublicKey()
+      .toString('base64')
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    const auth = randomBytes(16)
+      .toString('base64')
+      .replace(/=/g, '')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_');
+    return { p256dh, auth };
+  };
+
+  const distressed = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'rescue.target@manila.ph',
+      password: 'Password123',
+      fullName: 'Marco Santos',
+      householdName: 'Santos Manila Household',
+    },
+  });
+  const otherHousehold = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'other.neighbor@manila.ph',
+      password: 'Password123',
+      fullName: 'Liza Neighbor',
+      householdName: 'Neighbor Household',
+    },
+  });
+  const admin = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'ops.dispatcher@manila.ph',
+      password: 'Password123',
+      fullName: 'DRRMO Dispatcher',
+      adminCode: 'DRRM-TEST-ADMIN',
+    },
+  });
+
+  // Subscribe target household, unrelated household, and admin
+  await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    token: distressed.json.token,
+    body: {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/marco-phone',
+      keys: makeKeys(),
+    },
+  });
+  await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    token: otherHousehold.json.token,
+    body: {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/other-phone',
+      keys: makeKeys(),
+    },
+  });
+  await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    token: admin.json.token,
+    body: {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/admin-desk',
+      keys: makeKeys(),
+    },
+  });
+
+  // 1. Resident sends SOS with an on-the-spot callback number (without ever filling Family Plan)
+  const sosPush = [];
+  const sos = await callApi(store, '/checkins', {
+    method: 'POST',
+    token: distressed.json.token,
+    body: {
+      status: 'NEED ASSISTANCE',
+      note: 'Floodwater rising — on 2nd floor.',
+      contactPhone: '0917-888-9900',
+      latitude: 14.611,
+      longitude: 120.992,
+    },
+    sendWebPush: async (sub, payload) => {
+      sosPush.push({ endpoint: sub.endpoint, payload });
+      return { ok: true, status: 201, expired: false };
+    },
+  });
+  assert.equal(sos.status, 201);
+  assert.equal(sos.json.checkin.contactPhone, '0917-888-9900');
+  assert.ok(sosPush[0].payload.body.includes('0917-888-9900'));
+
+  const overviewBefore = await callApi(store, '/admin/overview', {
+    token: admin.json.token,
+  });
+  assert.equal(overviewBefore.status, 200);
+  assert.equal(overviewBefore.json.recentCheckins[0].contactPhone, '0917-888-9900');
+
+  // 2. Admin sends live Rescue Update WITHOUT closing the SOS yet -> pushes ONLY to target household
+  const replyPushes = [];
+  const replyRes = await callApi(
+    store,
+    `/admin/checkins/${encodeURIComponent(sos.json.checkin.id)}`,
+    {
+      method: 'PATCH',
+      token: admin.json.token,
+      body: {
+        dispatchReply:
+          'Rescue boat en route to Sampaloc. Stay on 2nd floor and keep your phone reachable.',
+      },
+      sendWebPush: async (sub, payload) => {
+        replyPushes.push({ endpoint: sub.endpoint, payload });
+        return { ok: true, status: 201, expired: false };
+      },
+    },
+  );
+  assert.equal(replyRes.status, 200);
+  assert.equal(replyRes.json.pushSent, 1);
+  assert.equal(replyPushes.length, 1);
+  assert.equal(
+    replyPushes[0].endpoint,
+    'https://fcm.googleapis.com/fcm/send/marco-phone',
+  );
+  assert.equal(replyPushes[0].payload.title, 'MANILA DRRMO RESCUE UPDATE');
+  assert.equal(replyRes.json.checkin.acknowledgedAt, null);
+  assert.ok(replyRes.json.checkin.dispatchReply.includes('Rescue boat en route'));
+  assert.equal(replyRes.json.checkin.dispatchRepliedBy, 'DRRMO Dispatcher');
+
+  // Resident GET /checkins immediately sees the live DRRM Rescue Update
+  const residentCheckins = await callApi(store, '/checkins', {
+    token: distressed.json.token,
+  });
+  assert.equal(residentCheckins.status, 200);
+  assert.ok(
+    residentCheckins.json.checkins[0].dispatchReply.includes('Rescue boat en route'),
+  );
+
+  // 3. Admin sends final update AND marks Assisted -> clears pending SOS & appears in CSV
+  const assistRes = await callApi(
+    store,
+    `/admin/checkins/${encodeURIComponent(sos.json.checkin.id)}`,
+    {
+      method: 'PATCH',
+      token: admin.json.token,
+      body: {
+        acknowledged: true,
+        dispatchReply: 'Family safely assisted and transported to Dapitan Sports Complex.',
+      },
+      sendWebPush: async () => ({ ok: true, status: 201, expired: false }),
+    },
+  );
+  assert.equal(assistRes.status, 200);
+  assert.ok(assistRes.json.checkin.acknowledgedAt);
+
+  const csvRes = await callApi(store, '/admin/checkins/export', {
+    token: admin.json.token,
+  });
+  assert.equal(csvRes.status, 200);
+  assert.ok(csvRes.text.includes('dispatch_reply'));
+  assert.ok(csvRes.text.includes('Dapitan Sports Complex'));
+  assert.ok(csvRes.text.includes('0917-888-9900'));
+});

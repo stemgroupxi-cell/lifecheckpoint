@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/emergency_contact.dart';
 import '../models/evacuation_center.dart';
 import '../models/kit_item.dart';
 import '../providers/auth_provider.dart';
@@ -1333,6 +1335,12 @@ class HomeDashboardScreen extends StatelessWidget {
         monitoring.safetyLog.isNotEmpty ? monitoring.safetyLog.first : null;
     final latestStatus = latest?['status'];
     final isAssisted = (latest?['acknowledgedAt'] ?? '').isNotEmpty;
+    final activeReplyEntry = monitoring.latestActiveDispatchReply;
+    final activeReply = (activeReplyEntry?['dispatchReply'] ?? '').trim();
+    final activeReplyBy =
+        (activeReplyEntry?['dispatchRepliedBy'] ?? 'Manila DRRMO').trim();
+    final activeReplyAt =
+        DateTime.tryParse(activeReplyEntry?['dispatchRepliedAt'] ?? '');
     final statusBadgeColor = isAssisted
         ? (isDark ? Colors.tealAccent : Colors.teal.shade700)
         : (latestStatus == 'SAFE' ? AppTheme.safeGreen : AppTheme.dangerRed);
@@ -1348,10 +1356,12 @@ class HomeDashboardScreen extends StatelessWidget {
         color: isDark ? AppTheme.darkCard : Colors.white,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: isHazardAlert
-              ? AppTheme.warningAmber.withAlpha(170)
-              : (isDark ? AppTheme.darkBorder : AppTheme.lightBorder),
-          width: isHazardAlert ? 1.4 : 1,
+          color: activeReply.isNotEmpty
+              ? Colors.teal.shade600.withAlpha(180)
+              : (isHazardAlert
+                  ? AppTheme.warningAmber.withAlpha(170)
+                  : (isDark ? AppTheme.darkBorder : AppTheme.lightBorder)),
+          width: (activeReply.isNotEmpty || isHazardAlert) ? 1.4 : 1,
         ),
       ),
       child: Column(
@@ -1396,6 +1406,77 @@ class HomeDashboardScreen extends StatelessWidget {
                 ),
             ],
           ),
+          if (activeReply.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(11),
+              decoration: BoxDecoration(
+                color: Colors.teal.withAlpha(isDark ? 45 : 18),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.teal.shade600.withAlpha(140)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.support_agent_rounded,
+                        size: 17,
+                        color:
+                            isDark ? Colors.tealAccent : Colors.teal.shade800,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          isFil
+                              ? 'TUGON MULA SA MANILA DRRMO'
+                              : 'MANILA DRRMO RESCUE UPDATE',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.3,
+                            color: isDark
+                                ? Colors.tealAccent
+                                : Colors.teal.shade800,
+                          ),
+                        ),
+                      ),
+                      if (activeReplyAt != null)
+                        Text(
+                          DateFormat('h:mm a').format(activeReplyAt.toLocal()),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: subtleText,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    activeReply,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: headingColor,
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '— $activeReplyBy',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: subtleText,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Row(
             children: [
@@ -1541,6 +1622,11 @@ class HomeDashboardScreen extends StatelessWidget {
       text: isFil
           ? 'Nangangailangan ng tulong o suplay sa aming lokasyon.'
           : 'Need urgent assistance or supplies at our current location.',
+    );
+    final phoneCtrl = TextEditingController(
+      text: emergency.personalContacts.isNotEmpty
+          ? emergency.personalContacts.first.phoneNumber
+          : '',
     );
     int? selectedPreset;
 
@@ -1688,6 +1774,22 @@ class HomeDashboardScreen extends StatelessWidget {
                         labelText: isFil ? 'Detalye / Mensahe' : 'Situation Note',
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: phoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: InputDecoration(
+                        labelText: isFil
+                            ? 'Mobile Number para Matawagan (Opsyonal)'
+                            : 'Callback Mobile Number (Optional)',
+                        hintText: '0917-123-4567',
+                        prefixIcon: const Icon(Icons.phone_outlined, size: 19),
+                        helperText: isFil
+                            ? 'Para matawagan o ma-text ka agad ng Manila DRRMO.'
+                            : 'So Manila DRRMO can Call or SMS you directly.',
+                        helperMaxLines: 2,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -1703,15 +1805,31 @@ class HomeDashboardScreen extends StatelessWidget {
                   ),
                   onPressed: () async {
                     final msg = noteCtrl.text.trim();
+                    final phone = phoneCtrl.text.trim();
                     final lat = em.userLat;
                     final lng = em.userLng;
                     final lockedGps = em.hasLiveGps;
                     Navigator.pop(ctx);
+                    if (phone.isNotEmpty && em.personalContacts.isEmpty) {
+                      em.addPersonalContact(
+                        EmergencyContact(
+                          id: 'sos_callback_${DateTime.now().millisecondsSinceEpoch}',
+                          name: (auth.fullName ?? 'Household Mobile').trim(),
+                          agencyOrRelationship: isFil
+                              ? 'Sariling Mobile (SOS Callback)'
+                              : 'Household Mobile (SOS Callback)',
+                          phoneNumber: phone,
+                          category: ContactCategory.familyAndPersonal,
+                          isDefault: false,
+                        ),
+                      );
+                    }
                     await monitoring.addSafetyCheckIn(
                       'NEED ASSISTANCE',
                       msg,
                       latitude: lat,
                       longitude: lng,
+                      contactPhone: phone.isNotEmpty ? phone : null,
                       authorName: auth.fullName ?? 'Family Member',
                     );
                     if (context.mounted) {
@@ -1739,7 +1857,10 @@ class HomeDashboardScreen extends StatelessWidget {
         ),
       ),
     ).then((_) {
-      Future.delayed(const Duration(milliseconds: 350), noteCtrl.dispose);
+      Future.delayed(const Duration(milliseconds: 350), () {
+        noteCtrl.dispose();
+        phoneCtrl.dispose();
+      });
     });
   }
 

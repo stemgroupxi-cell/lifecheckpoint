@@ -58,11 +58,15 @@ export interface SafetyCheckinRecord {
   authorName: string;
   status: string;
   note: string;
+  contactPhone: string;
   latitude: number | null;
   longitude: number | null;
   timestamp: string;
   acknowledgedAt: string | null;
   acknowledgedBy: string | null;
+  dispatchReply: string;
+  dispatchRepliedAt: string | null;
+  dispatchRepliedBy: string | null;
 }
 
 export type AdvisorySeverity = 'info' | 'warning' | 'critical';
