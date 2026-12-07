@@ -1826,7 +1826,6 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                       TextField(
                         controller: phoneCtrl,
                         keyboardType: TextInputType.number,
-                        maxLength: 11,
                         inputFormatters: [
                           FilteringTextInputFormatter.digitsOnly,
                           LengthLimitingTextInputFormatter(11),
@@ -1838,15 +1837,10 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                         },
                         decoration: InputDecoration(
                           labelText: isFil
-                              ? '11-Digit Mobile Number (Opsyonal)'
-                              : '11-Digit Callback Mobile (Optional)',
+                              ? 'Mobile Number (11 digits, Opsyonal)'
+                              : 'Mobile Number (11 digits, Optional)',
                           hintText: '09171234567',
-                          prefixIcon: const Icon(Icons.phone_outlined, size: 19),
                           errorText: phoneError,
-                          helperText: isFil
-                              ? 'Eksaktong 11 numero para matawagan o ma-text ka ng Manila DRRMO.'
-                              : 'Exact 11 digits so Manila DRRMO can Call or SMS you directly.',
-                          helperMaxLines: 2,
                         ),
                       ),
                     ],

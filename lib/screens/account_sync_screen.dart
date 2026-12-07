@@ -453,7 +453,6 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                   controller: ctrl,
                   autofocus: true,
                   keyboardType: TextInputType.number,
-                  maxLength: 11,
                   inputFormatters: [
                     FilteringTextInputFormatter.digitsOnly,
                     LengthLimitingTextInputFormatter(11),
@@ -462,11 +461,8 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                     if (errorMsg != null) setDialogState(() => errorMsg = null);
                   },
                   decoration: InputDecoration(
-                    labelText: isFil
-                        ? '11-Digit Mobile Number *'
-                        : '11-Digit Mobile Number *',
+                    labelText: 'Mobile Number (11 digits) *',
                     hintText: '09171234567',
-                    prefixIcon: const Icon(Icons.phone_outlined, size: 19),
                     errorText: errorMsg,
                   ),
                 ),
@@ -1572,21 +1568,15 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
               TextField(
                 controller: _phoneCtrl,
                 keyboardType: TextInputType.number,
-                maxLength: 11,
                 inputFormatters: [
                   FilteringTextInputFormatter.digitsOnly,
                   LengthLimitingTextInputFormatter(11),
                 ],
                 decoration: InputDecoration(
                   labelText: isFil
-                      ? '11-Digit Mobile Number *'
-                      : '11-Digit Mobile Number *',
+                      ? 'Mobile Number (11 digits) *'
+                      : 'Mobile Number (11 digits) *',
                   hintText: '09171234567',
-                  prefixIcon: const Icon(Icons.phone_outlined, size: 19),
-                  helperText: isFil
-                      ? 'Eksaktong 11 numero lamang — para matawagan o ma-SMS ka ng Manila DRRMO sa emergency.'
-                      : 'Exact 11 digits only — required so Manila DRRMO can Call or SMS you in an emergency.',
-                  helperMaxLines: 2,
                 ),
               ),
               const SizedBox(height: 10),
