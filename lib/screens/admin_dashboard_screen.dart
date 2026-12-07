@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../data/evacuation_centers_data.dart';
 import '../providers/auth_provider.dart';
 import '../providers/emergency_provider.dart';
@@ -15,6 +16,7 @@ import '../providers/settings_provider.dart';
 import '../utils/action_feedback.dart';
 import '../utils/app_theme.dart';
 import '../utils/csv_download.dart';
+import '../utils/location_service.dart';
 import '../utils/pwa_bridge.dart';
 import '../widgets/manila_map_picker.dart';
 import '../widgets/responsive_container.dart';
@@ -62,6 +64,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
   final _advisoryMsgCtrl = TextEditingController();
   final _advisoryAreaCtrl = TextEditingController(text: 'City of Manila');
   final MapController _triageMapController = MapController();
+  final ScrollController _checkinsScrollCtrl = ScrollController();
 
   String _activeAdminCode = '';
   bool _unlocked = false;
@@ -227,6 +230,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     _advisoryTitleCtrl.dispose();
     _advisoryMsgCtrl.dispose();
     _advisoryAreaCtrl.dispose();
+    _checkinsScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -4532,6 +4536,163 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     );
   }
 
+  ({String name, double distKm, int occupancy, int capacity})?
+      _findNearestOpenShelterForCoords(double lat, double lng) {
+    final shelters = (_overview?['shelters'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .where((s) =>
+            s['isOpen'] == true &&
+            s['latitude'] != null &&
+            s['longitude'] != null);
+    Map? best;
+    double bestDist = double.infinity;
+    for (final s in shelters) {
+      final d = LocationService.distanceInKm(
+        lat,
+        lng,
+        (s['latitude'] as num).toDouble(),
+        (s['longitude'] as num).toDouble(),
+      );
+      if (d < bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+    if (best == null) return null;
+    return (
+      name: (best['name'] ?? 'Official Manila Shelter').toString(),
+      distKm: bestDist,
+      occupancy: ((best['currentOccupancy'] ?? 0) as num).toInt(),
+      capacity: ((best['capacityPeople'] ?? 0) as num).toInt(),
+    );
+  }
+
+  Map<String, dynamic>? _findHouseholdForCheckin(Map<String, dynamic> c) {
+    final households = (_overview?['households'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final hid = (c['householdId'] ?? '').toString().trim();
+    if (hid.isNotEmpty) {
+      for (final h in households) {
+        if ((h['id'] ?? '').toString().trim() == hid) return h;
+      }
+    }
+    final email = (c['authorEmail'] ?? '').toString().trim().toLowerCase();
+    if (email.isNotEmpty) {
+      for (final h in households) {
+        final emails = (h['memberEmails'] as List<dynamic>? ?? [])
+            .map((e) => e.toString().trim().toLowerCase());
+        if (emails.contains(email)) return h;
+      }
+    }
+    final hName = (c['householdName'] ?? '').toString().trim().toLowerCase();
+    if (hName.isNotEmpty) {
+      for (final h in households) {
+        if ((h['name'] ?? '').toString().trim().toLowerCase() == hName) {
+          return h;
+        }
+      }
+    }
+    return null;
+  }
+
+  ({String label, bool isOverdue}) _formatCheckinElapsed(
+    DateTime? ts, {
+    required bool isUrgentPending,
+  }) {
+    if (ts == null) return (label: '', isOverdue: false);
+    final diff = DateTime.now().difference(ts.toLocal());
+    if (diff.isNegative || diff.inMinutes < 1) {
+      return (label: 'Just now', isOverdue: false);
+    }
+    if (diff.inMinutes < 60) {
+      final mins = diff.inMinutes;
+      return (
+        label: isUrgentPending && mins >= 15
+            ? 'Waiting ${mins}m'
+            : '${mins}m ago',
+        isOverdue: isUrgentPending && mins >= 15,
+      );
+    }
+    if (diff.inHours < 24) {
+      final hrs = diff.inHours;
+      return (
+        label: isUrgentPending ? 'Waiting ${hrs}h' : '${hrs}h ago',
+        isOverdue: isUrgentPending,
+      );
+    }
+    final days = diff.inDays;
+    return (
+      label: isUrgentPending ? 'Waiting ${days}d' : '${days}d ago',
+      isOverdue: isUrgentPending,
+    );
+  }
+
+  String _buildDispatchSmsMessage(Map<String, dynamic> c) {
+    final name = (c['authorName'] ?? 'Resident').toString().trim();
+    final hasGps = c['latitude'] != null && c['longitude'] != null;
+    final nearest = hasGps
+        ? _findNearestOpenShelterForCoords(
+            (c['latitude'] as num).toDouble(),
+            (c['longitude'] as num).toDouble(),
+          )
+        : null;
+    final shelterHint = nearest != null && nearest.distKm <= 30.0
+        ? ' Nearest open Manila shelter: ${nearest.name} (${nearest.distKm.toStringAsFixed(1)} km).'
+        : '';
+    return 'MANILA DRRMO / LifeCheckpoint: Hi $name, we received your safety check-in. Rescue/assistance coordination is active.$shelterHint Please stay in a safe elevated area and keep your phone reachable. Hotline: (02) 8568-6909.';
+  }
+
+  Future<void> _emailResidentWithFeedback(Map<String, dynamic> c) async {
+    final email = (c['authorEmail'] ?? '').toString().trim();
+    if (email.isEmpty) return;
+    final name = (c['authorName'] ?? 'Resident').toString().trim();
+    final subject = Uri.encodeComponent(
+      'Manila DRRMO / LifeCheckpoint — Safety Check-In Response',
+    );
+    final body = Uri.encodeComponent(_buildDispatchSmsMessage(c));
+    final mailUri = Uri.parse('mailto:$email?subject=$subject&body=$body');
+    await Clipboard.setData(ClipboardData(text: email));
+    try {
+      if (await canLaunchUrl(mailUri)) {
+        await launchUrl(mailUri, mode: LaunchMode.externalApplication);
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    _showSnack('Opened email for $name ($email copied to clipboard).');
+  }
+
+  void _focusCheckinOnTriageMap(Map<String, dynamic> c) {
+    if (c['latitude'] == null || c['longitude'] == null) return;
+    final lat = (c['latitude'] as num).toDouble();
+    final lng = (c['longitude'] as num).toDouble();
+    final cid = (c['id'] ?? '').toString();
+    final wasHidden = !_showTriageMap;
+    setState(() {
+      _showTriageMap = true;
+      _selectedTriageShelterId = null;
+      _selectedTriageCheckinId = cid;
+    });
+    if (_checkinsScrollCtrl.hasClients) {
+      _checkinsScrollCtrl.animateTo(
+        0,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    void moveNow() {
+      try {
+        _triageMapController.move(LatLng(lat, lng), 14.8);
+      } catch (_) {}
+    }
+    if (wasHidden) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => moveNow());
+    } else {
+      moveNow();
+    }
+  }
+
   Widget _buildCheckinsTab(bool isDark, Color headingColor, Color subtleText) {
     final allCheckins = (_overview?['recentCheckins'] as List<dynamic>? ?? [])
         .map((e) => Map<String, dynamic>.from(e as Map))
@@ -4559,6 +4720,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       return hay.contains(q);
     }).toList();
 
+    // Priority sort: unassisted Need Help pinned first, then Evacuating, Safe, Assisted
+    int triagePriority(Map<String, dynamic> c) {
+      final isAck = c['acknowledgedAt'] != null;
+      if (isAck) return 3;
+      final st = (c['status'] ?? '').toString().toUpperCase();
+      if (st.contains('ASSIST') || st.contains('HELP')) return 0;
+      if (st.contains('EVAC')) return 1;
+      return 2;
+    }
+
+    filtered.sort((a, b) {
+      final pa = triagePriority(a);
+      final pb = triagePriority(b);
+      if (pa != pb) return pa.compareTo(pb);
+      return (b['timestamp'] ?? '')
+          .toString()
+          .compareTo((a['timestamp'] ?? '').toString());
+    });
+
     final pendingHelpCount = allCheckins.where((c) {
       final st = (c['status'] ?? '').toString().toUpperCase();
       return c['acknowledgedAt'] == null &&
@@ -4572,6 +4752,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       child: ResponsiveContainer(
         maxWidth: 1000,
         child: ListView(
+          controller: _checkinsScrollCtrl,
           physics: _isPanningTriageMap
               ? const NeverScrollableScrollPhysics()
               : const AlwaysScrollableScrollPhysics(),
@@ -4746,6 +4927,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 final homeAddress = (c['homeAddress'] ?? '').toString().trim();
                 final contactPhone =
                     (c['contactPhone'] ?? '').toString().trim();
+                final isUrgentPending = (isHelp || st.contains('EVAC')) && !isAck;
+                final elapsed = _formatCheckinElapsed(
+                  ts,
+                  isUrgentPending: isHelp && !isAck,
+                );
+                final nearestShelter = (hasGps && !isSafe)
+                    ? _findNearestOpenShelterForCoords(
+                        (c['latitude'] as num).toDouble(),
+                        (c['longitude'] as num).toDouble(),
+                      )
+                    : null;
+                final householdRecord = _findHouseholdForCheckin(c);
 
                 return Card(
                   margin: const EdgeInsets.only(bottom: 10),
@@ -4803,6 +4996,38 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                           ),
                                         ),
                                       ),
+                                      if (elapsed.label.isNotEmpty) ...[
+                                        Container(
+                                          margin:
+                                              const EdgeInsets.only(right: 6),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: (elapsed.isOverdue
+                                                    ? AppTheme.dangerRed
+                                                    : subtleText)
+                                                .withAlpha(
+                                              elapsed.isOverdue ? 28 : 18,
+                                            ),
+                                            borderRadius:
+                                                BorderRadius.circular(7),
+                                          ),
+                                          child: Text(
+                                            elapsed.label,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: elapsed.isOverdue
+                                                  ? FontWeight.w800
+                                                  : FontWeight.w600,
+                                              color: elapsed.isOverdue
+                                                  ? AppTheme.dangerRed
+                                                  : subtleText,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                       Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 8,
@@ -4862,6 +5087,35 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                       color: subtleText,
                                     ),
                                   ),
+                                  if (nearestShelter != null) ...[
+                                    const SizedBox(height: 5),
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          Icons.roofing_rounded,
+                                          size: 14,
+                                          color: isDark
+                                              ? Colors.tealAccent
+                                              : Colors.teal.shade700,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Expanded(
+                                          child: Text(
+                                            'Nearest Open Shelter: ${nearestShelter.name} (${nearestShelter.distKm.toStringAsFixed(1)} km${nearestShelter.capacity > 0 ? ' • ${nearestShelter.occupancy}/${nearestShelter.capacity}' : ''})',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: isDark
+                                                  ? Colors.tealAccent
+                                                  : Colors.teal.shade700,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                   if (isAck) ...[
                                     const SizedBox(height: 4),
                                     Text(
@@ -4883,7 +5137,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                           spacing: 8,
                           runSpacing: 8,
                           children: [
-                            if (contactPhone.isNotEmpty)
+                            if (contactPhone.isNotEmpty) ...[
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
                                   minimumSize: const Size(0, 36),
@@ -4908,6 +5162,89 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                   );
                                 },
                               ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.sms_outlined, size: 16),
+                                label: const Text(
+                                  'SMS',
+                                  style: TextStyle(fontSize: 12.5),
+                                ),
+                                onPressed: () {
+                                  final emergency =
+                                      context.read<EmergencyProvider>();
+                                  ActionFeedback.smsWithFeedback(
+                                    context,
+                                    emergency,
+                                    contactPhone,
+                                    _buildDispatchSmsMessage(c),
+                                  );
+                                },
+                              ),
+                            ],
+                            if (authorEmail.isNotEmpty)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.email_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text(
+                                  'Email',
+                                  style: TextStyle(fontSize: 12.5),
+                                ),
+                                onPressed: () => _emailResidentWithFeedback(c),
+                              ),
+                            if (householdRecord != null)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.medical_information_outlined,
+                                  size: 16,
+                                ),
+                                label: const Text(
+                                  'Family ICE',
+                                  style: TextStyle(fontSize: 12.5),
+                                ),
+                                onPressed: () => _showHouseholdDetailSheet(
+                                  householdRecord,
+                                  isDark,
+                                  headingColor,
+                                  subtleText,
+                                ),
+                              ),
+                            if (hasGps && isUrgentPending)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.my_location_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text(
+                                  'Focus Pin',
+                                  style: TextStyle(fontSize: 12.5),
+                                ),
+                                onPressed: () => _focusCheckinOnTriageMap(c),
+                              ),
                             if (hasGps)
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
@@ -4918,7 +5255,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                 ),
                                 icon: const Icon(Icons.map_outlined, size: 16),
                                 label: const Text(
-                                  'Open in Maps',
+                                  'Open Maps',
                                   style: TextStyle(fontSize: 12.5),
                                 ),
                                 onPressed: () {
@@ -5492,7 +5829,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                   final st = (sc['status'] ?? '').toString().toUpperCase();
                   final isHelp = st.contains('ASSIST') || st.contains('HELP');
                   final phone = (sc['contactPhone'] ?? '').toString().trim();
+                  final email = (sc['authorEmail'] ?? '').toString().trim();
                   final addr = (sc['homeAddress'] ?? '').toString().trim();
+                  final scHousehold = _findHouseholdForCheckin(sc);
+                  final scNearest =
+                      (sc['latitude'] != null && sc['longitude'] != null)
+                          ? _findNearestOpenShelterForCoords(
+                              (sc['latitude'] as num).toDouble(),
+                              (sc['longitude'] as num).toDouble(),
+                            )
+                          : null;
                   return Container(
                     width: double.infinity,
                     color: (isHelp ? AppTheme.dangerRed : AppTheme.warningAmber)
@@ -5539,12 +5885,26 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                               ),
                             ),
                           ),
+                        if (scNearest != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'Nearest Open Shelter: ${scNearest.name} (${scNearest.distKm.toStringAsFixed(1)} km)',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? Colors.tealAccent
+                                    : Colors.teal.shade700,
+                              ),
+                            ),
+                          ),
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,
                           runSpacing: 6,
                           children: [
-                            if (phone.isNotEmpty)
+                            if (phone.isNotEmpty) ...[
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
                                   minimumSize: const Size(0, 34),
@@ -5563,6 +5923,67 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                                   phone,
                                   (sc['householdName'] ?? 'Household')
                                       .toString(),
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 34),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.sms_outlined, size: 15),
+                                label: const Text(
+                                  'SMS',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                                onPressed: () => ActionFeedback.smsWithFeedback(
+                                  context,
+                                  context.read<EmergencyProvider>(),
+                                  phone,
+                                  _buildDispatchSmsMessage(sc),
+                                ),
+                              ),
+                            ],
+                            if (email.isNotEmpty)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 34),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.email_outlined,
+                                  size: 15,
+                                ),
+                                label: const Text(
+                                  'Email',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                                onPressed: () => _emailResidentWithFeedback(sc),
+                              ),
+                            if (scHousehold != null)
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(0, 34),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.medical_information_outlined,
+                                  size: 15,
+                                ),
+                                label: const Text(
+                                  'Family ICE',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                                onPressed: () => _showHouseholdDetailSheet(
+                                  scHousehold,
+                                  isDark,
+                                  headingColor,
+                                  subtleText,
                                 ),
                               ),
                             OutlinedButton.icon(
