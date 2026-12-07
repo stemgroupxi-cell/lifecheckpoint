@@ -350,6 +350,133 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
       body: LayoutBuilder(
         builder: (context, constraints) {
           final isSplit = constraints.maxWidth >= 860;
+          final isCompactHeader = constraints.maxWidth < 540;
+
+          final gpsInfoSection = Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: Colors.teal.withAlpha(isDark ? 45 : 22),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  emergency.hasLiveGps
+                      ? Icons.gps_fixed_rounded
+                      : Icons.location_on_outlined,
+                  size: 20,
+                  color: isDark ? Colors.tealAccent : Colors.teal.shade700,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      emergency.hasLiveGps
+                          ? (isFil
+                              ? 'Aktibo ang GPS (±${(emergency.gpsAccuracyMeters ?? 25).toStringAsFixed(0)}m)'
+                              : 'Live GPS Active (±${(emergency.gpsAccuracyMeters ?? 25).toStringAsFixed(0)}m)')
+                          : (isFil
+                              ? 'Lungsod ng Maynila (City of Manila)'
+                              : 'City of Manila'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: headingColor,
+                      ),
+                    ),
+                    Text(
+                      '${emergency.userLat.toStringAsFixed(4)}, ${emergency.userLng.toStringAsFixed(4)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, color: subtleText),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          );
+
+          final manilaCenterButton = OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            icon: const Icon(Icons.location_city_rounded, size: 17),
+            label: Text(
+              isFil ? 'Maynila' : 'City of Manila',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
+            ),
+            onPressed: () {
+              emergency.setManualLocation(
+                _manilaCenter.latitude,
+                _manilaCenter.longitude,
+              );
+              setState(() => _selectedCenter = null);
+              _safeMove(_manilaCenter, 13.0);
+            },
+          );
+
+          final myGpsButton = FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.teal.shade700,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+            ),
+            icon: emergency.isLocating
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.my_location_rounded, size: 17),
+            label: Text(
+              emergency.isLocating
+                  ? (isFil ? 'Hinahanap...' : 'Locating...')
+                  : (isFil ? 'GPS Ko' : 'My GPS'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13.5),
+            ),
+            onPressed: emergency.isLocating
+                ? null
+                : () async {
+                    final ok = await emergency.detectLiveGps();
+                    if (!context.mounted) return;
+                    if (ok) {
+                      _safeMove(
+                        LatLng(
+                          emergency.userLat,
+                          emergency.userLng,
+                        ),
+                        14.0,
+                      );
+                    }
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          ok
+                              ? (isFil
+                                  ? 'Na-update ang lokasyon sa mapa!'
+                                  : 'Location updated on map!')
+                              : (isFil
+                                  ? 'Hindi makuha ang GPS. Ipinapakita ang mapa ng Lungsod ng Maynila.'
+                                  : 'GPS unavailable. Showing City of Manila map.'),
+                        ),
+                      ),
+                    );
+                  },
+          );
 
           final headerPanel = Container(
             color: isDark ? AppTheme.darkCard : Colors.white,
@@ -358,129 +485,28 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
               maxWidth: 1160,
               child: Column(
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(9),
-                        decoration: BoxDecoration(
-                          color: Colors.teal.withAlpha(isDark ? 45 : 22),
-                          borderRadius: BorderRadius.circular(11),
-                        ),
-                        child: Icon(
-                          emergency.hasLiveGps
-                              ? Icons.gps_fixed_rounded
-                              : Icons.location_on_outlined,
-                          size: 20,
-                          color: isDark
-                              ? Colors.tealAccent
-                              : Colors.teal.shade700,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              emergency.hasLiveGps
-                                  ? (isFil
-                                      ? 'Aktibo ang GPS (±${(emergency.gpsAccuracyMeters ?? 25).toStringAsFixed(0)}m)'
-                                      : 'Live GPS Active (±${(emergency.gpsAccuracyMeters ?? 25).toStringAsFixed(0)}m)')
-                                  : (isFil
-                                      ? 'Lungsod ng Maynila (City of Manila)'
-                                      : 'City of Manila'),
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                color: headingColor,
-                              ),
-                            ),
-                            Text(
-                              '${emergency.userLat.toStringAsFixed(4)}, ${emergency.userLng.toStringAsFixed(4)}',
-                              style:
-                                  TextStyle(fontSize: 12.5, color: subtleText),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (isFarFromManila) ...[
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 42),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
-                          icon:
-                              const Icon(Icons.location_city_rounded, size: 17),
-                          label: Text(
-                            isFil ? 'Maynila' : 'City of Manila',
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                          onPressed: () {
-                            emergency.setManualLocation(
-                              _manilaCenter.latitude,
-                              _manilaCenter.longitude,
-                            );
-                            setState(() => _selectedCenter = null);
-                            _safeMove(_manilaCenter, 13.0);
-                          },
-                        ),
+                  if (isCompactHeader && isFarFromManila) ...[
+                    gpsInfoSection,
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: manilaCenterButton),
                         const SizedBox(width: 8),
+                        Expanded(child: myGpsButton),
                       ],
-                      FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: Colors.teal.shade700,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(0, 42),
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                        ),
-                        icon: emergency.isLocating
-                            ? const SizedBox(
-                                width: 15,
-                                height: 15,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.my_location_rounded, size: 17),
-                        label: Text(
-                          emergency.isLocating
-                              ? (isFil ? 'Hinahanap...' : 'Locating...')
-                              : (isFil ? 'GPS Ko' : 'My GPS'),
-                          style: const TextStyle(fontSize: 13.5),
-                        ),
-                        onPressed: emergency.isLocating
-                            ? null
-                            : () async {
-                                final ok = await emergency.detectLiveGps();
-                                if (!context.mounted) return;
-                                if (ok) {
-                                  _safeMove(
-                                    LatLng(
-                                      emergency.userLat,
-                                      emergency.userLng,
-                                    ),
-                                    14.0,
-                                  );
-                                }
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      ok
-                                          ? (isFil
-                                              ? 'Na-update ang lokasyon sa mapa!'
-                                              : 'Location updated on map!')
-                                          : (isFil
-                                              ? 'Hindi makuha ang GPS. Ipinapakita ang mapa ng Lungsod ng Maynila.'
-                                              : 'GPS unavailable. Showing City of Manila map.'),
-                                    ),
-                                  ),
-                                );
-                              },
-                      ),
-                    ],
-                  ),
+                    ),
+                  ] else
+                    Row(
+                      children: [
+                        Expanded(child: gpsInfoSection),
+                        const SizedBox(width: 8),
+                        if (isFarFromManila) ...[
+                          manilaCenterButton,
+                          const SizedBox(width: 8),
+                        ],
+                        myGpsButton,
+                      ],
+                    ),
                   const SizedBox(height: 10),
 
                   // Search Bar for Manila Shelters, Hospitals, Police & Fire Stations
@@ -959,7 +985,7 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
             physics: _isPanningMobileMap
                 ? const NeverScrollableScrollPhysics()
                 : const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.only(bottom: 96),
+            padding: const EdgeInsets.only(bottom: 112),
             children: [
               headerPanel,
               const Divider(height: 1),
@@ -1001,6 +1027,18 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                   ),
                 ),
               ),
+              if (_selectedCenter != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                  child: _buildMapPopupCard(
+                    context,
+                    _selectedCenter!,
+                    emergency,
+                    isDark,
+                    isFil,
+                    streetRoute: _activeStreetRoute,
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                 child: Row(
@@ -1856,7 +1894,7 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
         ),
 
         // Bottom-left Compact Legend + OpenStreetMap Attribution
-        if (_selectedCenter == null)
+        if (!isSplit || _selectedCenter == null)
           Positioned(
             left: 10,
             bottom: 10,
@@ -1937,8 +1975,9 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
             ),
           ),
 
-        // Selected Facility Floating Popup Card on Map
-        if (_selectedCenter != null)
+        // Selected Facility Floating Popup Card on Map (Desktop split view;
+        // mobile renders this card cleanly below the map so it never covers controls or SOS FAB)
+        if (isSplit && _selectedCenter != null)
           Positioned(
             left: 12,
             right: 12,
@@ -2041,33 +2080,58 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
           ),
           child: Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppTheme.safeGreen,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  isFil ? 'PINAKAMALAPIT' : 'NEAREST OPEN',
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.white,
-                    letterSpacing: 0.3,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  '${nearest.name} (${distKm.toStringAsFixed(1)} km)',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: headingColor,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.safeGreen,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            isFil ? 'PINAKAMALAPIT' : 'NEAREST OPEN',
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                              letterSpacing: 0.3,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            '${distKm.toStringAsFixed(1)} km • ${nearest.occupancyStatusLabel(isFil)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: subtleText,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      nearest.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: headingColor,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(width: 6),
@@ -2075,7 +2139,7 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                 style: TextButton.styleFrom(
                   foregroundColor:
                       isDark ? Colors.tealAccent : Colors.teal.shade800,
-                  minimumSize: const Size(0, 32),
+                  minimumSize: const Size(0, 34),
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
                 icon: const Icon(Icons.directions_rounded, size: 16),

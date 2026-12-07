@@ -1342,33 +1342,66 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                   child: Column(
                     children: _members.map((m) {
                       final isMe = m['isCurrentUser'] == true;
+                      final memberEmail = (m['email'] ?? '').toString().trim();
+                      final memberPhone =
+                          (m['phoneNumber'] ?? '').toString().trim();
                       return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        padding: const EdgeInsets.symmetric(vertical: 5),
                         child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(
-                              isMe
-                                  ? Icons.person_rounded
-                                  : Icons.person_outline_rounded,
-                              size: 17,
-                              color: isMe ? accentNavy : subtleText,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                '${m['fullName'] ?? 'Member'}${isMe ? (isFil ? ' (Ikaw)' : ' (You)') : ''}',
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight:
-                                      isMe ? FontWeight.w700 : FontWeight.w500,
-                                  color: headingColor,
-                                ),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Icon(
+                                isMe
+                                    ? Icons.person_rounded
+                                    : Icons.person_outline_rounded,
+                                size: 18,
+                                color: isMe ? accentNavy : subtleText,
                               ),
                             ),
-                            Text(
-                              (m['email'] ?? '').toString(),
-                              style: TextStyle(fontSize: 11.5, color: subtleText),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${m['fullName'] ?? 'Member'}${isMe ? (isFil ? ' (Ikaw)' : ' (You)') : ''}',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: isMe
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
+                                      color: headingColor,
+                                    ),
+                                  ),
+                                  if (memberEmail.isNotEmpty) ...[
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      memberEmail,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: subtleText,
+                                      ),
+                                    ),
+                                  ],
+                                  if (memberPhone.isNotEmpty) ...[
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      memberPhone,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: isDark
+                                            ? Colors.tealAccent
+                                            : Colors.teal.shade700,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
                           ],
                         ),

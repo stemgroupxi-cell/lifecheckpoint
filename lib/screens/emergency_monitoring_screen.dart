@@ -1265,21 +1265,19 @@ class EmergencyMonitoringScreen extends StatelessWidget {
             ),
             child: Icon(Icons.water_rounded, color: riskColor, size: 20),
           ),
-          title: Row(
+          title: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  isFil ? 'Manila Flood Watch' : 'Manila Flood-Watch',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: headingColor,
-                  ),
+              Text(
+                isFil ? 'Manila Flood Watch' : 'Manila Flood-Watch',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: headingColor,
                 ),
               ),
-              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(

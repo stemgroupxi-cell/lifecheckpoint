@@ -72,6 +72,7 @@ class SosSheet {
                     ),
                     IconButton(
                       icon: const Icon(Icons.close),
+                      tooltip: isFil ? 'Isara' : 'Close',
                       onPressed: () => Navigator.pop(ctx),
                     ),
                   ],

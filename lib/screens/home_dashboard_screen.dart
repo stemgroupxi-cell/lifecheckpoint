@@ -263,7 +263,7 @@ class HomeDashboardScreen extends StatelessWidget {
                   isDesktop ? 32 : 16,
                   isDesktop ? 28 : 16,
                   isDesktop ? 32 : 16,
-                  isDesktop ? 40 : 96,
+                  isDesktop ? 40 : 112,
                 ),
                 child: ResponsiveContainer(
                   maxWidth: 980,
@@ -1965,7 +1965,7 @@ class HomeDashboardScreen extends StatelessWidget {
                         const SizedBox(height: 1),
                         Text(
                           nearest.name,
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 14,
@@ -1975,7 +1975,7 @@ class HomeDashboardScreen extends StatelessWidget {
                         ),
                         Text(
                           '${distKm!.toStringAsFixed(1)} km $bearing • ${nearest.occupancyStatusLabel(isFil)}${nearest.capacityPeople > 0 ? ' (${nearest.currentOccupancy}/${nearest.capacityPeople})' : ''} • ${nearest.address}',
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 12, color: subtleText),
                         ),
@@ -2004,11 +2004,13 @@ class HomeDashboardScreen extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
                   icon: const Icon(Icons.call_rounded, size: 16),
-                  label: const Text(
-                    'Manila DRRMO (02) 8568-6909',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  label: const FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Manila DRRMO (02) 8568-6909',
+                      maxLines: 1,
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
                   ),
                   onPressed: () => ActionFeedback.callWithFeedback(
                     context,
