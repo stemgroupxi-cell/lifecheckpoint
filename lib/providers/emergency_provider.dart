@@ -8,6 +8,7 @@ import '../models/emergency_plan.dart';
 import '../data/emergency_hotlines_data.dart';
 import '../data/evacuation_centers_data.dart';
 import '../utils/location_service.dart';
+import '../utils/pwa_bridge.dart';
 
 class EmergencyProvider extends ChangeNotifier {
   static const String _personalContactsKey =
@@ -619,8 +620,14 @@ class EmergencyProvider extends ChangeNotifier {
   /// Launch phone dialer directly (Works offline via native cellular telecommunications)
   Future<bool> makePhoneCall(String phoneNumber) async {
     final cleanNumber = phoneNumber.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (cleanNumber.isEmpty) return false;
     final Uri callUri = Uri(scheme: 'tel', path: cleanNumber);
     try {
+      if (kIsWeb) {
+        // Call launchUrl immediately without an async canLaunchUrl gap so
+        // iOS Safari / standalone PWAs preserve the user tap gesture.
+        return await launchUrl(callUri, webOnlyWindowName: '_self');
+      }
       if (await canLaunchUrl(callUri)) {
         return await launchUrl(callUri);
       }
@@ -636,10 +643,19 @@ class EmergencyProvider extends ChangeNotifier {
     required String message,
   }) async {
     final cleanNumber = phoneNumber.replaceAll(RegExp(r'[^0-9+]'), '');
-    // Use %20 encoding (not '+') so Android/iOS SMS apps render clean spaces
+    if (cleanNumber.isEmpty) return false;
+    // Use %20 encoding (not '+') so Android/iOS SMS apps render clean spaces.
+    // iOS Messages expects '&body=' when a recipient is present; Android uses '?body='.
     final encodedBody = Uri.encodeComponent(message);
-    final Uri smsUri = Uri.parse('sms:$cleanNumber?body=$encodedBody');
+    final bool useIosSeparator = (kIsWeb && isIosBrowser()) ||
+        (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
+    final String separator = useIosSeparator ? '&' : '?';
+    final Uri smsUri =
+        Uri.parse('sms:$cleanNumber${separator}body=$encodedBody');
     try {
+      if (kIsWeb) {
+        return await launchUrl(smsUri, webOnlyWindowName: '_self');
+      }
       if (await canLaunchUrl(smsUri)) {
         return await launchUrl(smsUri);
       }

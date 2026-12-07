@@ -7,10 +7,12 @@ import '../providers/emergency_provider.dart';
 import '../providers/settings_provider.dart';
 import '../widgets/offline_qr_code.dart';
 import 'app_theme.dart';
+import 'pwa_bridge.dart';
 
 class ActionFeedback {
   static bool get _isDesktopWeb {
     if (!kIsWeb) return false;
+    if (isMobileWebDevice()) return false;
     return defaultTargetPlatform != TargetPlatform.android &&
         defaultTargetPlatform != TargetPlatform.iOS;
   }
@@ -185,136 +187,181 @@ class ActionFeedback {
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          title,
-          style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
-        ),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  explanation,
-                  style: TextStyle(fontSize: 13, color: bodyColor, height: 1.4),
+      builder: (ctx) {
+        final isNarrow = MediaQuery.sizeOf(ctx).width < 460;
+        final copyButton = FilledButton.icon(
+          icon: const Icon(Icons.copy_rounded, size: 16),
+          label: Text(isFil ? 'Kopyahin' : 'Copy'),
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: valueToCopy));
+            Navigator.pop(ctx);
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  backgroundColor: AppTheme.safeGreen,
+                  content: Text(
+                    isFil ? 'Nakopya sa clipboard!' : 'Copied to clipboard!',
+                  ),
                 ),
-                if (qrData != null && qrData.trim().isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        OfflineQrCode(data: qrData, size: 172),
-                        if (qrCaption != null && qrCaption.isNotEmpty) ...[
-                          const SizedBox(height: 7),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.qr_code_scanner_rounded,
-                                size: 15,
+              );
+            }
+          },
+        );
+        final retryButton =
+            (retryActionLabel != null && onRetryLaunch != null)
+                ? OutlinedButton.icon(
+                    icon: const Icon(Icons.phonelink_ring_rounded, size: 15),
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await onRetryLaunch();
+                    },
+                    label: Text(retryActionLabel),
+                  )
+                : null;
+        final secondaryButton =
+            (secondaryActionLabel != null && onSecondaryAction != null)
+                ? OutlinedButton.icon(
+                    icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await onSecondaryAction();
+                    },
+                    label: Text(secondaryActionLabel),
+                  )
+                : null;
+
+        return AlertDialog(
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          title: Text(
+            title,
+            style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+          ),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    explanation,
+                    style:
+                        TextStyle(fontSize: 13, color: bodyColor, height: 1.4),
+                  ),
+                  if (qrData != null && qrData.trim().isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          OfflineQrCode(
+                            data: qrData,
+                            size: isNarrow ? 156 : 172,
+                          ),
+                          if (qrCaption != null && qrCaption.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text.rich(
+                              TextSpan(
+                                children: [
+                                  WidgetSpan(
+                                    alignment: PlaceholderAlignment.middle,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(right: 5),
+                                      child: Icon(
+                                        Icons.qr_code_scanner_rounded,
+                                        size: 15,
+                                        color: isDark
+                                            ? Colors.tealAccent
+                                            : Colors.teal.shade700,
+                                      ),
+                                    ),
+                                  ),
+                                  TextSpan(text: qrCaption),
+                                ],
+                              ),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                height: 1.35,
                                 color: isDark
                                     ? Colors.tealAccent
-                                    : Colors.teal.shade700,
+                                    : Colors.teal.shade800,
                               ),
-                              const SizedBox(width: 5),
-                              Flexible(
-                                child: Text(
-                                  qrCaption,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: isDark
-                                        ? Colors.tealAccent
-                                        : Colors.teal.shade800,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ],
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  Text(
+                    detailLabel,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: bodyColor,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: boxBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: boxBorder),
+                    ),
+                    child: SelectableText(
+                      valueToCopy,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                        color: valueColor,
+                      ),
+                    ),
+                  ),
+                  if (isNarrow) ...[
+                    const SizedBox(height: 16),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        copyButton,
+                        if (retryButton != null) ...[
+                          const SizedBox(height: 8),
+                          retryButton,
+                        ],
+                        if (secondaryButton != null) ...[
+                          const SizedBox(height: 8),
+                          secondaryButton,
+                        ],
+                        const SizedBox(height: 4),
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: Text(isFil ? 'Isara' : 'Close'),
+                        ),
                       ],
                     ),
-                  ),
+                  ],
                 ],
-                const SizedBox(height: 12),
-                Text(
-                  detailLabel,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: bodyColor,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: boxBg,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: boxBorder),
-                  ),
-                  child: SelectableText(
-                    valueToCopy,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                      color: valueColor,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(isFil ? 'Isara' : 'Close'),
-          ),
-          if (secondaryActionLabel != null && onSecondaryAction != null)
-            OutlinedButton.icon(
-              icon: const Icon(Icons.open_in_new_rounded, size: 15),
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await onSecondaryAction();
-              },
-              label: Text(secondaryActionLabel),
-            ),
-          if (retryActionLabel != null && onRetryLaunch != null)
-            OutlinedButton.icon(
-              icon: const Icon(Icons.phonelink_ring_rounded, size: 15),
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await onRetryLaunch();
-              },
-              label: Text(retryActionLabel),
-            ),
-          FilledButton.icon(
-            icon: const Icon(Icons.copy_rounded, size: 16),
-            label: Text(isFil ? 'Kopyahin' : 'Copy'),
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: valueToCopy));
-              Navigator.pop(ctx);
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    backgroundColor: AppTheme.safeGreen,
-                    content: Text(
-                      isFil ? 'Nakopya sa clipboard!' : 'Copied to clipboard!',
-                    ),
+          actions: isNarrow
+              ? null
+              : [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: Text(isFil ? 'Isara' : 'Close'),
                   ),
-                );
-              }
-            },
-          ),
-        ],
-      ),
+                  if (secondaryButton != null) secondaryButton,
+                  if (retryButton != null) retryButton,
+                  copyButton,
+                ],
+        );
+      },
     );
   }
 }

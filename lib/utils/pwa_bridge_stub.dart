@@ -16,6 +16,8 @@ bool isRunningAsInstalledPwa() => true;
 
 bool isIosBrowser() => false;
 
+bool isMobileWebDevice() => false;
+
 Future<bool> triggerNativePwaInstall() async => false;
 
 bool startEmergencyWhistle() => false;

@@ -11,6 +11,9 @@ external bool _jsIsInstalled();
 @JS('__lcIsIos')
 external bool _jsIsIos();
 
+@JS('__lcIsMobileDevice')
+external bool _jsIsMobileDevice();
+
 @JS('__lcTriggerInstall')
 external JSPromise<JSBoolean> _jsTriggerInstall();
 
@@ -135,6 +138,14 @@ bool isRunningAsInstalledPwa() {
 bool isIosBrowser() {
   try {
     return _jsIsIos();
+  } catch (_) {
+    return false;
+  }
+}
+
+bool isMobileWebDevice() {
+  try {
+    return _jsIsMobileDevice();
   } catch (_) {
     return false;
   }

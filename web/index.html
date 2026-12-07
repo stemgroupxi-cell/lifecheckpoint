@@ -128,7 +128,46 @@
       );
     };
     window.__lcIsIos = function () {
-      return /iphone|ipad|ipod/i.test(window.navigator.userAgent || '');
+      var ua = window.navigator.userAgent || '';
+      if (/iphone|ipad|ipod/i.test(ua)) return true;
+      return (
+        /macintosh|mac os x/i.test(ua) &&
+        (window.navigator.maxTouchPoints || 0) > 1
+      );
+    };
+    window.__lcIsMobileDevice = function () {
+      try {
+        var ua = (window.navigator.userAgent || '').toLowerCase();
+        if (
+          /android|iphone|ipad|ipod|harmonyos|hmos|mobile|webos|blackberry|iemobile|opera mini/.test(
+            ua
+          )
+        ) {
+          return true;
+        }
+        if (
+          window.navigator.userAgentData &&
+          window.navigator.userAgentData.mobile === true
+        ) {
+          return true;
+        }
+        if (
+          /macintosh|mac os x/.test(ua) &&
+          (window.navigator.maxTouchPoints || 0) > 1
+        ) {
+          return true;
+        }
+        if (
+          window.matchMedia &&
+          window.matchMedia('(pointer: coarse)').matches &&
+          window.matchMedia('(hover: none)').matches
+        ) {
+          return true;
+        }
+        return false;
+      } catch (_) {
+        return false;
+      }
     };
     window.__lcTriggerInstall = async function () {
       var p = window.__lcDeferredPrompt;
