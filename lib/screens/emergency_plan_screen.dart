@@ -674,23 +674,36 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                             padding: const EdgeInsets.only(bottom: 8),
                             child: Row(
                               children: [
-                                Container(
-                                  width: 44,
-                                  height: 36,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.dangerRed.withAlpha(26),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: AppTheme.dangerRed.withAlpha(110),
+                                Tooltip(
+                                  message: 'Blood Type: ${m.bloodType}',
+                                  child: Container(
+                                    width: 44,
+                                    height: 36,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
                                     ),
-                                  ),
-                                  child: Text(
-                                    m.bloodType,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w900,
-                                      color: AppTheme.dangerRed,
-                                      fontSize: 13,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.dangerRed.withAlpha(26),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: AppTheme.dangerRed.withAlpha(110),
+                                      ),
+                                    ),
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        m.bloodType.trim().toLowerCase() ==
+                                                'unknown'
+                                            ? 'N/A'
+                                            : m.bloodType,
+                                        maxLines: 1,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          color: AppTheme.dangerRed,
+                                          fontSize: 13,
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1200,16 +1213,28 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
                   onTap: () => _showMemberDialog(isFil, existing: m),
-                  leading: CircleAvatar(
-                    backgroundColor: AppTheme.primaryNavy.withAlpha(30),
-                    child: Text(
-                      m.bloodType,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: isDark
-                            ? Colors.lightBlueAccent
-                            : AppTheme.primaryNavy,
+                  leading: Tooltip(
+                    message: 'Blood Type: ${m.bloodType}',
+                    child: CircleAvatar(
+                      backgroundColor: AppTheme.primaryNavy.withAlpha(30),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            m.bloodType.trim().toLowerCase() == 'unknown'
+                                ? 'N/A'
+                                : m.bloodType,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: isDark
+                                  ? Colors.lightBlueAccent
+                                  : AppTheme.primaryNavy,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),

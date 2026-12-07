@@ -2447,24 +2447,36 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              width: 44,
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: AppTheme.dangerRed
-                                    .withAlpha(isDark ? 45 : 22),
-                                borderRadius: BorderRadius.circular(7),
-                                border: Border.all(
-                                  color: AppTheme.dangerRed.withAlpha(110),
+                            Tooltip(
+                              message: 'Blood Type: $blood',
+                              child: Container(
+                                width: 44,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 4,
                                 ),
-                              ),
-                              child: Text(
-                                blood,
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppTheme.dangerRed,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: AppTheme.dangerRed
+                                      .withAlpha(isDark ? 45 : 22),
+                                  borderRadius: BorderRadius.circular(7),
+                                  border: Border.all(
+                                    color: AppTheme.dangerRed.withAlpha(110),
+                                  ),
+                                ),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    blood.trim().toLowerCase() == 'unknown'
+                                        ? 'N/A'
+                                        : blood,
+                                    maxLines: 1,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppTheme.dangerRed,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
