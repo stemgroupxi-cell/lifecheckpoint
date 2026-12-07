@@ -62,10 +62,7 @@ function normalizePhoneNumber(raw: unknown): string {
 }
 
 function isValidPhoneNumber(phone: string): boolean {
-  if (!phone || phone.length > 40) return false;
-  if (!/^[0-9+\-\s()]+$/.test(phone)) return false;
-  const digits = phone.replace(/\D/g, '');
-  return digits.length >= 7 && digits.length <= 15;
+  return /^\d{11}$/.test(phone);
 }
 
 function json(
@@ -585,7 +582,7 @@ export async function handleApiRequest(
         return json(
           {
             error:
-              'Provide a valid mobile/contact number (7 to 15 digits, e.g., 0917-123-4567).',
+              'Provide a valid 11-digit mobile number (numbers only, e.g., 09171234567).',
           },
           400,
         );
@@ -790,7 +787,7 @@ export async function handleApiRequest(
         return json(
           {
             error:
-              'Please enter a valid mobile/contact number (7 to 15 digits, e.g., 0917-123-4567).',
+              'Please enter a valid 11-digit mobile number (numbers only, e.g., 09171234567).',
           },
           400,
         );

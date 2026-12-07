@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1623,12 +1624,18 @@ class HomeDashboardScreen extends StatelessWidget {
           ? 'Nangangailangan ng tulong o suplay sa aming lokasyon.'
           : 'Need urgent assistance or supplies at our current location.',
     );
-    final defaultPhone = (auth.phoneNumber ?? '').trim().isNotEmpty
+    final rawDefaultPhone = (auth.phoneNumber ?? '').trim().isNotEmpty
         ? auth.phoneNumber!.trim()
         : (emergency.personalContacts.isNotEmpty
             ? emergency.personalContacts.first.phoneNumber
             : '');
-    final phoneCtrl = TextEditingController(text: defaultPhone);
+    final defaultDigits = rawDefaultPhone.replaceAll(RegExp(r'\D'), '');
+    final phoneCtrl = TextEditingController(
+      text: defaultDigits.length > 11
+          ? defaultDigits.substring(0, 11)
+          : defaultDigits,
+    );
+    String? phoneError;
     int? selectedPreset;
 
     if (!emergency.hasLiveGps && !emergency.isLocating) {
@@ -1778,16 +1785,27 @@ class HomeDashboardScreen extends StatelessWidget {
                     const SizedBox(height: 10),
                     TextField(
                       controller: phoneCtrl,
-                      keyboardType: TextInputType.phone,
+                      keyboardType: TextInputType.number,
+                      maxLength: 11,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(11),
+                      ],
+                      onChanged: (_) {
+                        if (phoneError != null) {
+                          setDialogState(() => phoneError = null);
+                        }
+                      },
                       decoration: InputDecoration(
                         labelText: isFil
-                            ? 'Mobile Number para Matawagan (Opsyonal)'
-                            : 'Callback Mobile Number (Optional)',
-                        hintText: '0917-123-4567',
+                            ? '11-Digit Mobile Number (Opsyonal)'
+                            : '11-Digit Callback Mobile (Optional)',
+                        hintText: '09171234567',
                         prefixIcon: const Icon(Icons.phone_outlined, size: 19),
+                        errorText: phoneError,
                         helperText: isFil
-                            ? 'Para matawagan o ma-text ka agad ng Manila DRRMO.'
-                            : 'So Manila DRRMO can Call or SMS you directly.',
+                            ? 'Eksaktong 11 numero para matawagan o ma-text ka ng Manila DRRMO.'
+                            : 'Exact 11 digits so Manila DRRMO can Call or SMS you directly.',
                         helperMaxLines: 2,
                       ),
                     ),
@@ -1807,6 +1825,15 @@ class HomeDashboardScreen extends StatelessWidget {
                   onPressed: () async {
                     final msg = noteCtrl.text.trim();
                     final phone = phoneCtrl.text.trim();
+                    if (phone.isNotEmpty &&
+                        !RegExp(r'^\d{11}$').hasMatch(phone)) {
+                      setDialogState(
+                        () => phoneError = isFil
+                            ? 'Dapat eksaktong 11 numero lamang (hal. 09171234567).'
+                            : 'Must be an exact 11-digit number (e.g. 09171234567).',
+                      );
+                      return;
+                    }
                     final lat = em.userLat;
                     final lng = em.userLng;
                     final lockedGps = em.hasLiveGps;

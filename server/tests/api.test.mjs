@@ -1537,7 +1537,7 @@ test('SOS callback phone capture and targeted DRRM Rescue Update Web Push + in-a
     body: {
       status: 'NEED ASSISTANCE',
       note: 'Floodwater rising — on 2nd floor.',
-      contactPhone: '0917-888-9900',
+      contactPhone: '09178889900',
       latitude: 14.611,
       longitude: 120.992,
     },
@@ -1547,14 +1547,14 @@ test('SOS callback phone capture and targeted DRRM Rescue Update Web Push + in-a
     },
   });
   assert.equal(sos.status, 201);
-  assert.equal(sos.json.checkin.contactPhone, '0917-888-9900');
-  assert.ok(sosPush[0].payload.body.includes('0917-888-9900'));
+  assert.equal(sos.json.checkin.contactPhone, '09178889900');
+  assert.ok(sosPush[0].payload.body.includes('09178889900'));
 
   const overviewBefore = await callApi(store, '/admin/overview', {
     token: admin.json.token,
   });
   assert.equal(overviewBefore.status, 200);
-  assert.equal(overviewBefore.json.recentCheckins[0].contactPhone, '0917-888-9900');
+  assert.equal(overviewBefore.json.recentCheckins[0].contactPhone, '09178889900');
 
   // 2. Admin sends live Rescue Update WITHOUT closing the SOS yet -> pushes ONLY to target household
   const replyPushes = [];
@@ -1618,41 +1618,43 @@ test('SOS callback phone capture and targeted DRRM Rescue Update Web Push + in-a
   assert.equal(csvRes.status, 200);
   assert.ok(csvRes.text.includes('dispatch_reply'));
   assert.ok(csvRes.text.includes('Dapitan Sports Complex'));
-  assert.ok(csvRes.text.includes('0917-888-9900'));
+  assert.ok(csvRes.text.includes('09178889900'));
 });
 
 test('Resident registration captures mobile number, auto-populates Admin Households/Check-Ins, and supports PATCH /auth/profile', async () => {
   const store = new InMemoryStore();
 
-  // 1. Invalid phone number on registration is rejected
-  const badPhone = await callApi(store, '/auth/register', {
-    method: 'POST',
-    body: {
-      email: 'bad.phone@manila.ph',
-      password: 'Password123',
-      fullName: 'Bad Phone User',
-      phoneNumber: 'not-a-phone',
-    },
-  });
-  assert.equal(badPhone.status, 400);
+  // 1. Non-11-digit or non-numeric phone numbers on registration are rejected
+  for (const invalidPhone of ['not-a-phone', '0917555123', '091755512345', '0917-555-1234']) {
+    const badPhone = await callApi(store, '/auth/register', {
+      method: 'POST',
+      body: {
+        email: `bad.${invalidPhone.replace(/[^a-z0-9]/gi, '')}@manila.ph`,
+        password: 'Password123',
+        fullName: 'Bad Phone User',
+        phoneNumber: invalidPhone,
+      },
+    });
+    assert.equal(badPhone.status, 400);
+  }
 
-  // 2. Valid mobile number on registration persists to user + household plan + Admin overview
+  // 2. Valid exact 11-digit mobile number persists to user + household plan + Admin overview
   const reg = await callApi(store, '/auth/register', {
     method: 'POST',
     body: {
       email: 'mobile.resident@manila.ph',
       password: 'Password123',
       fullName: 'Elena Bautista',
-      phoneNumber: '0917-555-1234',
+      phoneNumber: '09175551234',
       householdName: 'Bautista Family',
     },
   });
   assert.equal(reg.status, 201);
-  assert.equal(reg.json.user.phoneNumber, '0917-555-1234');
+  assert.equal(reg.json.user.phoneNumber, '09175551234');
 
   const me = await callApi(store, '/auth/me', { token: reg.json.token });
   assert.equal(me.status, 200);
-  assert.equal(me.json.user.phoneNumber, '0917-555-1234');
+  assert.equal(me.json.user.phoneNumber, '09175551234');
 
   // Resident sends SOS without re-typing phone -> Admin still resolves registered account phone
   const sos = await callApi(store, '/checkins', {
@@ -1671,29 +1673,29 @@ test('Resident registration captures mobile number, auto-populates Admin Househo
     headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
   });
   assert.equal(overview.status, 200);
-  assert.equal(overview.json.households[0].accounts[0].phoneNumber, '0917-555-1234');
-  assert.equal(overview.json.households[0].emergencyContacts[0].phoneNumber, '0917-555-1234');
-  assert.equal(overview.json.recentCheckins[0].contactPhone, '0917-555-1234');
+  assert.equal(overview.json.households[0].accounts[0].phoneNumber, '09175551234');
+  assert.equal(overview.json.households[0].emergencyContacts[0].phoneNumber, '09175551234');
+  assert.equal(overview.json.recentCheckins[0].contactPhone, '09175551234');
 
-  // 3. Resident can update their mobile number via PATCH /auth/profile
+  // 3. Resident can update their mobile number via PATCH /auth/profile (strict 11 digits only)
   const badPatch = await callApi(store, '/auth/profile', {
     method: 'PATCH',
     token: reg.json.token,
-    body: { phoneNumber: '123' },
+    body: { phoneNumber: '0918-777-4321' },
   });
   assert.equal(badPatch.status, 400);
 
   const okPatch = await callApi(store, '/auth/profile', {
     method: 'PATCH',
     token: reg.json.token,
-    body: { phoneNumber: '0918-777-4321' },
+    body: { phoneNumber: '09187774321' },
   });
   assert.equal(okPatch.status, 200);
-  assert.equal(okPatch.json.user.phoneNumber, '0918-777-4321');
+  assert.equal(okPatch.json.user.phoneNumber, '09187774321');
 
   const overviewAfter = await callApi(store, '/admin/overview', {
     headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
   });
-  assert.equal(overviewAfter.json.households[0].accounts[0].phoneNumber, '0918-777-4321');
-  assert.equal(overviewAfter.json.recentCheckins[0].contactPhone, '0918-777-4321');
+  assert.equal(overviewAfter.json.households[0].accounts[0].phoneNumber, '09187774321');
+  assert.equal(overviewAfter.json.recentCheckins[0].contactPhone, '09187774321');
 });

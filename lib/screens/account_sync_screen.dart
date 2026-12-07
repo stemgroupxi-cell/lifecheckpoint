@@ -405,15 +405,13 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
   }
 
   bool _isValidContactPhone(String phone) {
-    final trimmed = phone.trim();
-    if (trimmed.isEmpty || trimmed.length > 40) return false;
-    if (!RegExp(r'^[0-9+\-\s()]+$').hasMatch(trimmed)) return false;
-    final digits = trimmed.replaceAll(RegExp(r'\D'), '');
-    return digits.length >= 10 && digits.length <= 15;
+    return RegExp(r'^\d{11}$').hasMatch(phone.trim());
   }
 
   Future<void> _showEditPhoneDialog(AuthProvider auth, bool isFil) async {
-    final ctrl = TextEditingController(text: auth.phoneNumber ?? '');
+    final ctrl = TextEditingController(
+      text: (auth.phoneNumber ?? '').replaceAll(RegExp(r'\D'), ''),
+    );
     String? errorMsg;
     bool saving = false;
 
@@ -454,13 +452,20 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                 TextField(
                   controller: ctrl,
                   autofocus: true,
-                  keyboardType: TextInputType.phone,
+                  keyboardType: TextInputType.number,
+                  maxLength: 11,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(11),
+                  ],
                   onChanged: (_) {
                     if (errorMsg != null) setDialogState(() => errorMsg = null);
                   },
                   decoration: InputDecoration(
-                    labelText: isFil ? 'Mobile Number *' : 'Mobile Number *',
-                    hintText: '0917-123-4567',
+                    labelText: isFil
+                        ? '11-Digit Mobile Number *'
+                        : '11-Digit Mobile Number *',
+                    hintText: '09171234567',
                     prefixIcon: const Icon(Icons.phone_outlined, size: 19),
                     errorText: errorMsg,
                   ),
@@ -481,8 +486,8 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                       if (!_isValidContactPhone(raw)) {
                         setDialogState(
                           () => errorMsg = isFil
-                              ? 'Maglagay ng wastong mobile number (hal. 0917-123-4567).'
-                              : 'Enter a valid mobile number (10+ digits, e.g. 0917-123-4567).',
+                              ? 'Maglagay ng eksaktong 11-digit na numero lamang (hal. 09171234567).'
+                              : 'Enter an exact 11-digit number only (e.g. 09171234567).',
                         );
                         return;
                       }
@@ -537,8 +542,8 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
     if (_isRegisterMode && !_isValidContactPhone(phone)) {
       _showSnack(
         isFil
-            ? 'Kailangan ang wastong mobile number (hal. 0917-123-4567) para matawagan ka sa emergency.'
-            : 'A valid mobile number (e.g. 0917-123-4567) is required so responders can contact you in an emergency.',
+            ? 'Kailangan ng eksaktong 11-digit na mobile number lamang (hal. 09171234567).'
+            : 'Please enter an exact 11-digit mobile number only (e.g. 09171234567).',
         isError: true,
       );
       return;
@@ -1566,16 +1571,21 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
               const SizedBox(height: 10),
               TextField(
                 controller: _phoneCtrl,
-                keyboardType: TextInputType.phone,
+                keyboardType: TextInputType.number,
+                maxLength: 11,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(11),
+                ],
                 decoration: InputDecoration(
                   labelText: isFil
-                      ? 'Numero ng Telepono / Mobile *'
-                      : 'Mobile / Contact Number *',
-                  hintText: '0917-123-4567',
+                      ? '11-Digit Mobile Number *'
+                      : '11-Digit Mobile Number *',
+                  hintText: '09171234567',
                   prefixIcon: const Icon(Icons.phone_outlined, size: 19),
                   helperText: isFil
-                      ? 'Kailangan upang matawagan o ma-SMS ka ng Manila DRRMO sa emergency.'
-                      : 'Required so Manila DRRMO can Call or SMS you in an emergency.',
+                      ? 'Eksaktong 11 numero lamang — para matawagan o ma-SMS ka ng Manila DRRMO sa emergency.'
+                      : 'Exact 11 digits only — required so Manila DRRMO can Call or SMS you in an emergency.',
                   helperMaxLines: 2,
                 ),
               ),
