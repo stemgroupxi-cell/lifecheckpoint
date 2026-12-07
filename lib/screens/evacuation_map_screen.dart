@@ -700,7 +700,9 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                                 if (district != null) {
                                   _safeMove(
                                     LatLng(district.lat, district.lng),
-                                    14.5,
+                                    emergency.isUsingNearestDistrictFallback
+                                        ? 13.1
+                                        : 14.5,
                                   );
                                 }
                               }
@@ -786,6 +788,86 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                   ),
                 ]
               : [
+                  if (emergency.isUsingNearestDistrictFallback)
+                    Builder(
+                      builder: (_) {
+                        final typeLabelEn = switch (
+                            emergency.selectedFacilityType) {
+                          FacilityType.evacuationShelter => 'official shelters',
+                          FacilityType.hospital => 'hospitals',
+                          FacilityType.policeFire => 'police/fire stations',
+                          null => 'places',
+                        };
+                        final typeLabelFil = switch (
+                            emergency.selectedFacilityType) {
+                          FacilityType.evacuationShelter => 'opisyal na shelter',
+                          FacilityType.hospital => 'ospital',
+                          FacilityType.policeFire => 'istasyon ng pulis/bumbero',
+                          null => 'lugar',
+                        };
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryAccent
+                                .withAlpha(isDark ? 36 : 16),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: AppTheme.primaryAccent.withAlpha(90),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.near_me_rounded,
+                                size: 17,
+                                color: isDark
+                                    ? Colors.lightBlue.shade200
+                                    : AppTheme.primaryAccent,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  isFil
+                                      ? 'Walang $typeLabelFil sa loob ng ${emergency.selectedCity} — ipinapakita ang ${centers.length} pinakamalapit sa Maynila.'
+                                      : 'No $typeLabelEn inside ${emergency.selectedCity} — showing ${centers.length} nearest in City of Manila.',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: headingColor,
+                                    height: 1.3,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(0, 30),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  setState(() => _selectedCenter = null);
+                                  emergency.setSelectedCity('All');
+                                  _safeMove(_manilaCenter, 13.0);
+                                },
+                                child: Text(
+                                  isFil ? 'Lahat' : 'All Manila',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                   ...centers.asMap().entries.map((entry) {
                     return _buildShelterCard(
                       context,

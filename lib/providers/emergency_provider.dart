@@ -79,11 +79,10 @@ class EmergencyProvider extends ChangeNotifier {
     return ['All', ...manilaDistrictFilters.keys];
   }
 
-  /// Returns facilities sorted by nearest Haversine distance from current GPS
-  List<EvacuationCenter> get filteredEvacuationCenters {
+  List<EvacuationCenter> _exactDistrictMatches() {
     final district = manilaDistrictFilters[_selectedCity];
     final query = _shelterSearchQuery.trim().toLowerCase();
-    final base = allEvacuationCenters.where((center) {
+    return allEvacuationCenters.where((center) {
       if (_selectedCity != 'All') {
         if (district != null) {
           final hay =
@@ -111,6 +110,62 @@ class EmergencyProvider extends ChangeNotifier {
       }
       return true;
     }).toList();
+  }
+
+  /// True when a selected Manila district has 0 exact in-border matches for the chosen
+  /// category (e.g. a district without a city hospital or major shelter) and we fall back
+  /// to showing the 3 closest serving City of Manila facilities instead of an empty list.
+  bool get isUsingNearestDistrictFallback {
+    if (_selectedCity == 'All') return false;
+    if (_shelterSearchQuery.trim().isNotEmpty) return false;
+    final district = manilaDistrictFilters[_selectedCity];
+    if (district == null) return false;
+    if (_exactDistrictMatches().isNotEmpty) return false;
+    return allEvacuationCenters.any((center) {
+      if (_selectedFacilityType != null &&
+          center.facilityType != _selectedFacilityType) {
+        return false;
+      }
+      if (_onlyOpenFacilities && !center.isOpen) return false;
+      return true;
+    });
+  }
+
+  /// Returns facilities sorted by nearest Haversine distance from current GPS
+  /// (or nearest 3 City of Manila serving facilities when a district lacks that category).
+  List<EvacuationCenter> get filteredEvacuationCenters {
+    final base = _exactDistrictMatches();
+    if (base.isEmpty &&
+        _selectedCity != 'All' &&
+        _shelterSearchQuery.trim().isEmpty) {
+      final district = manilaDistrictFilters[_selectedCity];
+      if (district != null) {
+        final nearbyManila = allEvacuationCenters.where((center) {
+          if (_selectedFacilityType != null &&
+              center.facilityType != _selectedFacilityType) {
+            return false;
+          }
+          if (_onlyOpenFacilities && !center.isOpen) return false;
+          return true;
+        }).toList();
+        nearbyManila.sort((a, b) {
+          final distA = LocationService.distanceInKm(
+            district.lat,
+            district.lng,
+            a.latitude,
+            a.longitude,
+          );
+          final distB = LocationService.distanceInKm(
+            district.lat,
+            district.lng,
+            b.latitude,
+            b.longitude,
+          );
+          return distA.compareTo(distB);
+        });
+        return nearbyManila.take(3).toList();
+      }
+    }
 
     final sorted = List<EvacuationCenter>.from(base);
     sorted.sort((a, b) {
