@@ -1946,5 +1946,6 @@ test('In-app WebRTC voice call signaling enforces RBAC/household isolation, exch
   const authIce = await callApi(store, '/calls/ice-config', { token: hh1.json.token });
   assert.equal(authIce.status, 200);
   assert.ok(Array.isArray(authIce.json.iceServers));
-  assert.ok(authIce.json.iceServers.some((s) => String(s.urls).startsWith('turn:')));
+  assert.ok(authIce.json.iceServers.some((s) => String(s.urls).startsWith('stun:')));
+  assert.equal(typeof authIce.json.hasTurn, 'boolean');
 });

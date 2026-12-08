@@ -70,28 +70,8 @@ function isValidPhoneNumber(phone: string): boolean {
 const DEFAULT_RTC_ICE_SERVERS: Array<Record<string, unknown>> = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
-  { urls: 'stun:openrelay.metered.ca:80' },
-  {
-    urls: 'turn:openrelay.metered.ca:80',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-  {
-    urls: 'turn:openrelay.metered.ca:443',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-  {
-    urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
-  {
-    urls: 'turns:openrelay.metered.ca:443?transport=tcp',
-    username: 'openrelayproject',
-    credential: 'openrelayproject',
-  },
 ];
 
 let cachedMeteredIce: {
@@ -2820,7 +2800,13 @@ export async function handleApiRequest(
         if (denied) return denied;
       }
       const iceServers = await resolveVoiceIceServers();
-      return json({ iceServers });
+      const hasTurn = iceServers.some((s) => {
+        const u = s.urls;
+        if (typeof u === 'string') return /^turns?:/i.test(u);
+        if (Array.isArray(u)) return u.some((x) => /^turns?:/i.test(String(x)));
+        return false;
+      });
+      return json({ iceServers, hasTurn });
     }
 
     if (method === 'GET' && path === '/calls/incoming') {
