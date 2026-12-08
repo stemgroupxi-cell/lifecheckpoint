@@ -79,17 +79,77 @@ let cachedMeteredIce: {
   fetchedAtMs: number;
 } | null = null;
 
-async function resolveVoiceIceServers(): Promise<Array<Record<string, unknown>>> {
-  const customJson = getEnv('TURN_ICE_SERVERS_JSON')?.trim();
-  if (customJson) {
+function parseTurnIceServersEnv(raw: string): Array<Record<string, unknown>> | null {
+  const candidates = [raw.trim()];
+  // Also tolerate JS snippet format (e.g. `iceServers: [...]`, single quotes, unquoted keys, trailing commas)
+  const stripped = raw
+    .trim()
+    .replace(/^(?:const|let|var)\s+\w+\s*=\s*/i, '')
+    .replace(/;\s*$/, '')
+    .replace(/([{,]\s*)(urls|username|credential|iceServers)\s*:/g, '$1"$2":')
+    .replace(/'([^'\\]*(\\.[^'\\]*)*)'/g, '"$1"')
+    .replace(/,\s*([}\]])/g, '$1');
+  if (stripped !== candidates[0]) candidates.push(stripped);
+
+  for (const text of candidates) {
     try {
-      const parsed = JSON.parse(customJson);
+      const parsed = JSON.parse(text);
       if (Array.isArray(parsed) && parsed.length > 0) {
         return parsed as Array<Record<string, unknown>>;
       }
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        Array.isArray((parsed as Record<string, unknown>).iceServers) &&
+        ((parsed as Record<string, unknown>).iceServers as unknown[]).length > 0
+      ) {
+        return (parsed as Record<string, unknown>).iceServers as Array<
+          Record<string, unknown>
+        >;
+      }
     } catch {
-      // Fall through to Metered or default STUN+TURN servers
+      // Try next normalized form
     }
+  }
+  return null;
+}
+
+async function resolveVoiceIceServers(): Promise<Array<Record<string, unknown>>> {
+  const customJson = getEnv('TURN_ICE_SERVERS_JSON')?.trim();
+  if (customJson) {
+    const parsed = parseTurnIceServersEnv(customJson);
+    if (parsed) return parsed;
+  }
+
+  const turnUser = getEnv('TURN_USERNAME')?.trim();
+  const turnCred = getEnv('TURN_CREDENTIAL')?.trim();
+  if (turnUser && turnCred) {
+    const customHost = getEnv('TURN_HOST')
+      ?.trim()
+      .replace(/^https?:\/\//i, '')
+      .replace(/\/.*$/, '');
+    const hosts = customHost
+      ? [customHost]
+      : ['global.relay.metered.ca', 'standard.relay.metered.ca'];
+    const turnEntries: Array<Record<string, unknown>> = [];
+    for (const host of hosts) {
+      turnEntries.push(
+        { urls: `stun:${host}:80` },
+        { urls: `turn:${host}:80`, username: turnUser, credential: turnCred },
+        {
+          urls: `turn:${host}:80?transport=tcp`,
+          username: turnUser,
+          credential: turnCred,
+        },
+        { urls: `turn:${host}:443`, username: turnUser, credential: turnCred },
+        {
+          urls: `turns:${host}:443?transport=tcp`,
+          username: turnUser,
+          credential: turnCred,
+        },
+      );
+    }
+    return [...DEFAULT_RTC_ICE_SERVERS, ...turnEntries];
   }
 
   const meteredDomain = getEnv('METERED_TURN_DOMAIN')?.trim();
