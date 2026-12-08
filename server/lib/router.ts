@@ -67,6 +67,82 @@ function isValidPhoneNumber(phone: string): boolean {
   return /^09\d{9}$/.test(phone);
 }
 
+const DEFAULT_RTC_ICE_SERVERS: Array<Record<string, unknown>> = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:openrelay.metered.ca:80' },
+  {
+    urls: 'turn:openrelay.metered.ca:80',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+  {
+    urls: 'turn:openrelay.metered.ca:443',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+  {
+    urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+  {
+    urls: 'turns:openrelay.metered.ca:443?transport=tcp',
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+];
+
+let cachedMeteredIce: {
+  servers: Array<Record<string, unknown>>;
+  fetchedAtMs: number;
+} | null = null;
+
+async function resolveVoiceIceServers(): Promise<Array<Record<string, unknown>>> {
+  const customJson = getEnv('TURN_ICE_SERVERS_JSON')?.trim();
+  if (customJson) {
+    try {
+      const parsed = JSON.parse(customJson);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as Array<Record<string, unknown>>;
+      }
+    } catch {
+      // Fall through to Metered or default STUN+TURN servers
+    }
+  }
+
+  const meteredDomain = getEnv('METERED_TURN_DOMAIN')?.trim();
+  const meteredKey = getEnv('METERED_TURN_API_KEY')?.trim();
+  if (meteredDomain && meteredKey) {
+    const now = Date.now();
+    if (cachedMeteredIce && now - cachedMeteredIce.fetchedAtMs < 10 * 60 * 1000) {
+      return cachedMeteredIce.servers;
+    }
+    try {
+      const cleanDomain = meteredDomain
+        .replace(/^https?:\/\//i, '')
+        .replace(/\/.*$/, '');
+      const url = `https://${cleanDomain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredKey)}`;
+      const resp = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data) && data.length > 0) {
+          cachedMeteredIce = {
+            servers: data as Array<Record<string, unknown>>,
+            fetchedAtMs: now,
+          };
+          return cachedMeteredIce.servers;
+        }
+      }
+    } catch {
+      // Non-fatal: fall back to Open Relay TURN + Google/Cloudflare STUN
+    }
+  }
+
+  return DEFAULT_RTC_ICE_SERVERS;
+}
+
 function parseRtcSdp(
   raw: unknown,
   expectedType: 'offer' | 'answer',
@@ -2725,6 +2801,26 @@ export async function handleApiRequest(
       );
 
       return json({ call: finalCall, pushSent }, 201);
+    }
+
+    if (method === 'GET' && path === '/calls/ice-config') {
+      const claims = await getActiveSession(req, store);
+      const providedCode = req.headers.get('x-admin-code')?.trim() ?? '';
+      if (!claims) {
+        if (!providedCode) {
+          return json({ error: 'Authentication required.' }, 401);
+        }
+        const denied = await verifyAdminCodeWithRateLimit(
+          req,
+          store,
+          null,
+          providedCode,
+          'Invalid admin authorization.',
+        );
+        if (denied) return denied;
+      }
+      const iceServers = await resolveVoiceIceServers();
+      return json({ iceServers });
     }
 
     if (method === 'GET' && path === '/calls/incoming') {

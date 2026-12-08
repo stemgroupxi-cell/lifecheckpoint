@@ -1938,4 +1938,13 @@ test('In-app WebRTC voice call signaling enforces RBAC/household isolation, exch
   // Incoming queue is now empty for hh1
   const incomingAfter = await callApi(store, '/calls/incoming', { token: hh1.json.token });
   assert.equal(incomingAfter.json.call, null);
+
+  // ICE config returns STUN + TURN servers for authenticated callers and rejects unauthenticated requests
+  const unauthIce = await callApi(store, '/calls/ice-config');
+  assert.equal(unauthIce.status, 401);
+
+  const authIce = await callApi(store, '/calls/ice-config', { token: hh1.json.token });
+  assert.equal(authIce.status, 200);
+  assert.ok(Array.isArray(authIce.json.iceServers));
+  assert.ok(authIce.json.iceServers.some((s) => String(s.urls).startsWith('turn:')));
 });

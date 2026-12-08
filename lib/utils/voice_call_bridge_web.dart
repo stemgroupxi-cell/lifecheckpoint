@@ -11,10 +11,13 @@ external bool _jsStartRingtone();
 external void _jsStopRingtone();
 
 @JS('__lcRtcStartCaller')
-external JSPromise<JSString> _jsRtcStartCaller();
+external JSPromise<JSString> _jsRtcStartCaller(String iceServersJson);
 
 @JS('__lcRtcAcceptCallee')
-external JSPromise<JSString> _jsRtcAcceptCallee(String offerJson);
+external JSPromise<JSString> _jsRtcAcceptCallee(
+  String offerJson,
+  String iceServersJson,
+);
 
 @JS('__lcRtcApplyRemoteAnswer')
 external JSPromise<JSBoolean> _jsRtcApplyRemoteAnswer(String answerJson);
@@ -56,9 +59,14 @@ void stopVoiceRingtone() {
   } catch (_) {}
 }
 
-Future<Map<String, dynamic>> rtcStartCaller() async {
+Future<Map<String, dynamic>> rtcStartCaller({
+  List<Map<String, dynamic>>? iceServers,
+}) async {
   try {
-    final raw = (await _jsRtcStartCaller().toDart).toDart;
+    final iceJson = (iceServers != null && iceServers.isNotEmpty)
+        ? jsonEncode(iceServers)
+        : '';
+    final raw = (await _jsRtcStartCaller(iceJson).toDart).toDart;
     final decoded = jsonDecode(raw);
     if (decoded is Map) return Map<String, dynamic>.from(decoded);
     return {'ok': false, 'error': 'Unexpected WebRTC initialization response.'};
@@ -67,9 +75,16 @@ Future<Map<String, dynamic>> rtcStartCaller() async {
   }
 }
 
-Future<Map<String, dynamic>> rtcAcceptCallee(Map<String, dynamic> offer) async {
+Future<Map<String, dynamic>> rtcAcceptCallee(
+  Map<String, dynamic> offer, {
+  List<Map<String, dynamic>>? iceServers,
+}) async {
   try {
-    final raw = (await _jsRtcAcceptCallee(jsonEncode(offer)).toDart).toDart;
+    final iceJson = (iceServers != null && iceServers.isNotEmpty)
+        ? jsonEncode(iceServers)
+        : '';
+    final raw =
+        (await _jsRtcAcceptCallee(jsonEncode(offer), iceJson).toDart).toDart;
     final decoded = jsonDecode(raw);
     if (decoded is Map) return Map<String, dynamic>.from(decoded);
     return {'ok': false, 'error': 'Unexpected WebRTC answer response.'};

@@ -904,7 +904,34 @@
       } catch (_) {}
     };
 
-    window.__lcRtcCreatePeer = async function () {
+    window.__lcRtcDefaultIceServers = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:openrelay.metered.ca:80' },
+      {
+        urls: 'turn:openrelay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+      {
+        urls: 'turns:openrelay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject',
+        credential: 'openrelayproject',
+      },
+    ];
+
+    window.__lcRtcCreatePeer = async function (customIceServers) {
       window.__lcRtcHangup();
       var r = window.__lcRtc;
       var audioEl = window.__lcRtcEnsureAudioEl();
@@ -936,13 +963,14 @@
       r.pendingRemoteIce = [];
       r.seenRemoteIce = {};
 
+      var servers =
+        Array.isArray(customIceServers) && customIceServers.length > 0
+          ? customIceServers
+          : window.__lcRtcDefaultIceServers;
+
       var pc = new RTCPeerConnection({
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun2.l.google.com:19302' },
-          { urls: 'stun:stun.cloudflare.com:3478' },
-        ],
+        iceServers: servers,
+        iceCandidatePoolSize: 4,
       });
       r.pc = pc;
 
@@ -1006,7 +1034,7 @@
       return cleaned.replace(/\n/g, '\r\n') + '\r\n';
     };
 
-    window.__lcRtcStartCaller = async function () {
+    window.__lcRtcStartCaller = async function (iceServersJson) {
       try {
         if (!window.__lcRtcSupported()) {
           return JSON.stringify({
@@ -1014,10 +1042,14 @@
             error: 'In-app voice calling requires a modern HTTPS browser with microphone support.',
           });
         }
-        var pc = await window.__lcRtcCreatePeer();
+        var customIce = null;
+        if (iceServersJson) {
+          try { customIce = JSON.parse(iceServersJson); } catch (_) {}
+        }
+        var pc = await window.__lcRtcCreatePeer(customIce);
         var offer = await pc.createOffer({ offerToReceiveAudio: true });
         await pc.setLocalDescription(offer);
-        await window.__lcRtcWaitInitialIce(pc, 900);
+        await window.__lcRtcWaitInitialIce(pc, 1600);
         var r = window.__lcRtc;
         var initialCandidates = r.localIceQueue.slice();
         r.localIceQueue = [];
@@ -1038,7 +1070,7 @@
       }
     };
 
-    window.__lcRtcAcceptCallee = async function (offerJson) {
+    window.__lcRtcAcceptCallee = async function (offerJson, iceServersJson) {
       try {
         if (!window.__lcRtcSupported()) {
           return JSON.stringify({
@@ -1052,13 +1084,17 @@
         if (!normalizedOfferSdp) {
           return JSON.stringify({ ok: false, error: 'Invalid call offer.' });
         }
-        var pc = await window.__lcRtcCreatePeer();
+        var customIce = null;
+        if (iceServersJson) {
+          try { customIce = JSON.parse(iceServersJson); } catch (_) {}
+        }
+        var pc = await window.__lcRtcCreatePeer(customIce);
         await pc.setRemoteDescription(
           new RTCSessionDescription({ type: 'offer', sdp: normalizedOfferSdp })
         );
         var answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        await window.__lcRtcWaitInitialIce(pc, 900);
+        await window.__lcRtcWaitInitialIce(pc, 1600);
         var r = window.__lcRtc;
         var initialCandidates = r.localIceQueue.slice();
         r.localIceQueue = [];

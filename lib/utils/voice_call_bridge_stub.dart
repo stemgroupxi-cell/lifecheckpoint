@@ -4,15 +4,19 @@ bool startVoiceRingtone() => false;
 
 void stopVoiceRingtone() {}
 
-Future<Map<String, dynamic>> rtcStartCaller() async => {
+Future<Map<String, dynamic>> rtcStartCaller({
+  List<Map<String, dynamic>>? iceServers,
+}) async =>
+    {
       'ok': false,
       'error':
           'In-app WebRTC voice calling is currently supported on the web app. Use cellular Call on this device.',
     };
 
 Future<Map<String, dynamic>> rtcAcceptCallee(
-  Map<String, dynamic> offer,
-) async =>
+  Map<String, dynamic> offer, {
+  List<Map<String, dynamic>>? iceServers,
+}) async =>
     {
       'ok': false,
       'error': 'In-app WebRTC voice calling is not available on this platform.',

@@ -1203,6 +1203,27 @@ class AuthProvider extends ChangeNotifier {
     return (ok: false, error: res.error ?? 'Backend unavailable');
   }
 
+  Future<List<Map<String, dynamic>>> fetchVoiceCallIceConfig({
+    String? adminCode,
+  }) async {
+    if (!hasCloudEndpoint) return const [];
+    final res = await _api.request(
+      'GET',
+      '/calls/ice-config',
+      token: _token,
+      headers: (adminCode != null && adminCode.trim().isNotEmpty)
+          ? {'x-admin-code': adminCode.trim()}
+          : null,
+    );
+    if (res.ok && res.data?['iceServers'] is List) {
+      return (res.data!['iceServers'] as List<dynamic>)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
   Future<({bool ok, Map<String, dynamic>? call, int pushSent, String? error})>
       startAdminVoiceCall({
     required String householdId,

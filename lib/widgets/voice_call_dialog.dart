@@ -89,6 +89,8 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
   bool _answerApplied = false;
   bool _endedOnServer = false;
   bool _isPolling = false;
+  bool _isAnswering = false;
+  int _iceFailedChecks = 0;
   int _ringSeconds = 0;
   int _callSeconds = 0;
 
@@ -153,7 +155,7 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
 
   void _startPolling() {
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 1500), (_) {
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 1100), (_) {
       _pollSignalingTick();
     });
   }
@@ -169,7 +171,12 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
       return;
     }
 
-    final offerRes = await rtcStartCaller();
+    final iceServers = await _auth.fetchVoiceCallIceConfig(
+      adminCode: widget.adminCode,
+    );
+    if (!mounted) return;
+
+    final offerRes = await rtcStartCaller(iceServers: iceServers);
     if (!mounted) {
       rtcHangup();
       return;
@@ -254,83 +261,99 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
       return;
     }
 
+    _isAnswering = true;
     setState(() {
       _phase = _CallPhase.connecting;
       _statusNote = 'Opening microphone & connecting audio...';
     });
 
-    final offer = Map<String, dynamic>.from(rawOffer);
-    final ansRes = await rtcAcceptCallee(offer);
-    if (!mounted) {
-      rtcHangup();
-      return;
-    }
+    try {
+      final iceServers = await _auth.fetchVoiceCallIceConfig();
+      if (!mounted) {
+        rtcHangup();
+        return;
+      }
 
-    if (ansRes['ok'] != true || ansRes['answer'] is! Map) {
+      final offer = Map<String, dynamic>.from(rawOffer);
+      final ansRes = await rtcAcceptCallee(offer, iceServers: iceServers);
+      if (!mounted) {
+        rtcHangup();
+        return;
+      }
+
+      if (ansRes['ok'] != true || ansRes['answer'] is! Map) {
+        setState(() {
+          _phase = _CallPhase.failed;
+          _statusNote = (ansRes['error'] ??
+                  'Microphone permission denied. Allow mic access to answer.')
+              .toString();
+        });
+        return;
+      }
+
+      final callerCandidates =
+          (widget.incomingCall?['callerCandidates'] as List<dynamic>? ?? [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+      if (callerCandidates.isNotEmpty) {
+        await rtcAddRemoteIce(callerCandidates);
+      }
+
+      final answer = Map<String, dynamic>.from(ansRes['answer'] as Map);
+      final initialIce = (ansRes['candidates'] as List<dynamic>? ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+
+      final postRes = await _auth.answerVoiceCall(
+        callId: _callId ?? '',
+        answer: answer,
+        candidates: initialIce,
+      );
+
+      if (!mounted) {
+        rtcHangup();
+        return;
+      }
+
+      if (!postRes.ok || postRes.call == null) {
+        rtcHangup();
+        setState(() {
+          _phase = _CallPhase.ended;
+          _endedOnServer = true;
+          _statusNote = postRes.error ?? 'Call is no longer active.';
+        });
+        return;
+      }
+
+      final latestCallerIce =
+          (postRes.call!['callerCandidates'] as List<dynamic>? ?? [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+      if (latestCallerIce.isNotEmpty) {
+        await rtcAddRemoteIce(latestCallerIce);
+      }
+
       setState(() {
-        _phase = _CallPhase.failed;
-        _statusNote = (ansRes['error'] ??
-                'Microphone permission denied. Allow mic access to answer.')
-            .toString();
+        _phase = _CallPhase.connecting;
+        _statusNote = 'Establishing direct voice audio...';
       });
-      return;
+    } finally {
+      _isAnswering = false;
     }
-
-    final callerCandidates =
-        (widget.incomingCall?['callerCandidates'] as List<dynamic>? ?? [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-    if (callerCandidates.isNotEmpty) {
-      await rtcAddRemoteIce(callerCandidates);
-    }
-
-    final answer = Map<String, dynamic>.from(ansRes['answer'] as Map);
-    final initialIce = (ansRes['candidates'] as List<dynamic>? ?? [])
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
-
-    final auth = context.read<AuthProvider>();
-    final postRes = await auth.answerVoiceCall(
-      callId: _callId ?? '',
-      answer: answer,
-      candidates: initialIce,
-    );
-
-    if (!mounted) {
-      rtcHangup();
-      return;
-    }
-
-    if (!postRes.ok || postRes.call == null) {
-      rtcHangup();
-      setState(() {
-        _phase = _CallPhase.ended;
-        _endedOnServer = true;
-        _statusNote = postRes.error ?? 'Call is no longer active.';
-      });
-      return;
-    }
-
-    final latestCallerIce =
-        (postRes.call!['callerCandidates'] as List<dynamic>? ?? [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-    if (latestCallerIce.isNotEmpty) {
-      await rtcAddRemoteIce(latestCallerIce);
-    }
-
-    setState(() {
-      _phase = _CallPhase.connecting;
-      _statusNote = 'Establishing direct voice audio...';
-    });
     _pollSignalingTick();
   }
 
   Future<void> _pollSignalingTick() async {
-    if (!mounted || _isPolling || _callId == null || _callId!.isEmpty) return;
+    if (!mounted ||
+        _isPolling ||
+        _isAnswering ||
+        _callId == null ||
+        _callId!.isEmpty) {
+      return;
+    }
     if (_phase == _CallPhase.ended || _phase == _CallPhase.failed) return;
     _isPolling = true;
     try {
@@ -413,14 +436,12 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
         final rtcState = rtcGetState();
         final conn = (rtcState['connectionState'] ?? '').toString();
         final ice = (rtcState['iceConnectionState'] ?? '').toString();
-        final hasAudio = rtcState['hasRemoteAudio'] == true;
 
-        if ((conn == 'connected' ||
-                ice == 'connected' ||
-                ice == 'completed' ||
-                hasAudio) &&
-            _phase != _CallPhase.connected) {
-          if (mounted) {
+        if (conn == 'connected' ||
+            ice == 'connected' ||
+            ice == 'completed') {
+          _iceFailedChecks = 0;
+          if (_phase != _CallPhase.connected && mounted) {
             setState(() {
               _phase = _CallPhase.connected;
               _statusNote = _answeredBy != null && _answeredBy!.isNotEmpty
@@ -429,7 +450,8 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
             });
           }
         } else if (conn == 'failed' || ice == 'failed') {
-          if (mounted) {
+          _iceFailedChecks += 1;
+          if (_iceFailedChecks >= 2 && mounted) {
             await _finishCall(
               reason: 'ended',
               finalPhase: _CallPhase.failed,
