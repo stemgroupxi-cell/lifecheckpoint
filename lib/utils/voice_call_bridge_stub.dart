@@ -30,6 +30,8 @@ List<Map<String, dynamic>> rtcDrainLocalIce() => const [];
 
 bool rtcSetMuted(bool muted) => false;
 
+bool rtcSetLowSpeaker(bool low) => false;
+
 Map<String, dynamic> rtcGetState() => const {
       'connectionState': 'closed',
       'iceConnectionState': 'closed',

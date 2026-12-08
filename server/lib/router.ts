@@ -124,32 +124,24 @@ async function resolveVoiceIceServers(): Promise<Array<Record<string, unknown>>>
   const turnUser = getEnv('TURN_USERNAME')?.trim();
   const turnCred = getEnv('TURN_CREDENTIAL')?.trim();
   if (turnUser && turnCred) {
-    const customHost = getEnv('TURN_HOST')
-      ?.trim()
+    const host = (getEnv('TURN_HOST')?.trim() || 'global.relay.metered.ca')
       .replace(/^https?:\/\//i, '')
       .replace(/\/.*$/, '');
-    const hosts = customHost
-      ? [customHost]
-      : ['global.relay.metered.ca', 'standard.relay.metered.ca'];
-    const turnEntries: Array<Record<string, unknown>> = [];
-    for (const host of hosts) {
-      turnEntries.push(
-        { urls: `stun:${host}:80` },
-        { urls: `turn:${host}:80`, username: turnUser, credential: turnCred },
-        {
-          urls: `turn:${host}:80?transport=tcp`,
-          username: turnUser,
-          credential: turnCred,
-        },
-        { urls: `turn:${host}:443`, username: turnUser, credential: turnCred },
-        {
-          urls: `turns:${host}:443?transport=tcp`,
-          username: turnUser,
-          credential: turnCred,
-        },
-      );
-    }
-    return [...DEFAULT_RTC_ICE_SERVERS, ...turnEntries];
+    // Keep ICE server list compact (<= 4 entries) so Chromium discovers the lowest-latency path cleanly
+    return [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: `stun:${host}:80` },
+      {
+        urls: [
+          `turn:${host}:80`,
+          `turn:${host}:80?transport=tcp`,
+          `turn:${host}:443`,
+          `turns:${host}:443?transport=tcp`,
+        ],
+        username: turnUser,
+        credential: turnCred,
+      },
+    ];
   }
 
   const meteredDomain = getEnv('METERED_TURN_DOMAIN')?.trim();

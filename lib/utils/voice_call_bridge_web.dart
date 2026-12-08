@@ -31,6 +31,9 @@ external String _jsRtcDrainLocalIce();
 @JS('__lcRtcSetMuted')
 external bool _jsRtcSetMuted(bool muted);
 
+@JS('__lcRtcSetLowSpeaker')
+external bool _jsRtcSetLowSpeaker(bool low);
+
 @JS('__lcRtcGetState')
 external String _jsRtcGetState();
 
@@ -131,6 +134,14 @@ List<Map<String, dynamic>> rtcDrainLocalIce() {
 bool rtcSetMuted(bool muted) {
   try {
     return _jsRtcSetMuted(muted);
+  } catch (_) {
+    return false;
+  }
+}
+
+bool rtcSetLowSpeaker(bool low) {
+  try {
+    return _jsRtcSetLowSpeaker(low);
   } catch (_) {
     return false;
   }

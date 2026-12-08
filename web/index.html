@@ -867,7 +867,7 @@
         r.audioEl = el;
       }
       r.audioEl.muted = false;
-      r.audioEl.volume = 1.0;
+      r.audioEl.volume = r.lowSpeaker ? 0.35 : 0.85;
       return r.audioEl;
     };
 
@@ -919,9 +919,16 @@
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
+            echoCancellation: { ideal: true },
+            noiseSuppression: { ideal: true },
+            autoGainControl: { ideal: true },
+            channelCount: { ideal: 1 },
+            sampleRate: { ideal: 48000 },
+            googEchoCancellation: true,
+            googAutoGainControl: true,
+            googNoiseSuppression: true,
+            googHighpassFilter: true,
+            googTypingNoiseDetection: true,
           },
           video: false,
         });
@@ -938,6 +945,7 @@
 
       r.localStream = stream;
       r.muted = false;
+      r.lowSpeaker = false;
       r.hasRemoteAudio = false;
       r.localIceQueue = [];
       r.pendingRemoteIce = [];
@@ -950,12 +958,25 @@
 
       var pc = new RTCPeerConnection({
         iceServers: servers,
-        iceCandidatePoolSize: 4,
+        iceCandidatePoolSize: 2,
       });
       r.pc = pc;
 
       stream.getTracks().forEach(function (track) {
-        pc.addTrack(track, stream);
+        try {
+          if ('contentHint' in track) track.contentHint = 'speech';
+        } catch (_) {}
+        var sender = pc.addTrack(track, stream);
+        try {
+          if (sender && sender.getParameters && sender.setParameters) {
+            var params = sender.getParameters();
+            if (!params.encodings || params.encodings.length === 0) {
+              params.encodings = [{}];
+            }
+            params.encodings[0].maxBitrate = 32000;
+            sender.setParameters(params).catch(function () {});
+          }
+        } catch (_) {}
       });
 
       pc.onicecandidate = function (ev) {
@@ -1011,7 +1032,32 @@
         .replace(/\r/g, '\n')
         .trim();
       if (!cleaned) return '';
-      return cleaned.replace(/\n/g, '\r\n') + '\r\n';
+      // Enable Opus voice DTX (silences background static between words),
+      // In-Band FEC (recovers mobile packet loss), and mono voice clarity.
+      var lines = cleaned.split('\n');
+      var opusPt = null;
+      for (var i = 0; i < lines.length; i++) {
+        var m = lines[i].match(/^a=rtpmap:(\d+)\s+opus\/48000/i);
+        if (m) {
+          opusPt = m[1];
+          break;
+        }
+      }
+      if (opusPt) {
+        var fmtpPrefix = 'a=fmtp:' + opusPt + ' ';
+        for (var j = 0; j < lines.length; j++) {
+          if (lines[j].indexOf(fmtpPrefix) === 0) {
+            var line = lines[j];
+            if (line.indexOf('useinbandfec=') === -1) line += ';useinbandfec=1';
+            if (line.indexOf('usedtx=') === -1) line += ';usedtx=1';
+            if (line.indexOf('stereo=') === -1) line += ';stereo=0';
+            if (line.indexOf('maxaveragebitrate=') === -1) line += ';maxaveragebitrate=32000';
+            lines[j] = line;
+            break;
+          }
+        }
+      }
+      return lines.join('\r\n') + '\r\n';
     };
 
     window.__lcRtcStartCaller = async function (iceServersJson) {
@@ -1171,6 +1217,19 @@
           });
         }
         return r.muted;
+      } catch (_) {
+        return false;
+      }
+    };
+
+    window.__lcRtcSetLowSpeaker = function (low) {
+      try {
+        var r = window.__lcRtc;
+        r.lowSpeaker = !!low;
+        if (r.audioEl) {
+          r.audioEl.volume = r.lowSpeaker ? 0.35 : 0.85;
+        }
+        return r.lowSpeaker;
       } catch (_) {
         return false;
       }

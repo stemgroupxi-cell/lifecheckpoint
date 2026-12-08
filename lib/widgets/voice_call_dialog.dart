@@ -86,6 +86,7 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
   String? _answeredBy;
   int _pushSent = 0;
   bool _muted = false;
+  bool _lowSpeaker = false;
   bool _answerApplied = false;
   bool _endedOnServer = false;
   bool _isPolling = false;
@@ -497,6 +498,11 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
     setState(() => _muted = next);
   }
 
+  void _toggleSpeakerLevel() {
+    final next = rtcSetLowSpeaker(!_lowSpeaker);
+    setState(() => _lowSpeaker = next);
+  }
+
   String _formatDuration(int totalSeconds) {
     final m = (totalSeconds ~/ 60).toString().padLeft(2, '0');
     final s = (totalSeconds % 60).toString().padLeft(2, '0');
@@ -684,57 +690,97 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
                   ],
                 )
               else if (isLive || _phase == _CallPhase.initializing)
-                Row(
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     if (isLive) ...[
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor:
-                                _muted ? Colors.amber.shade200 : Colors.white,
-                            side: BorderSide(
-                              color: _muted
-                                  ? Colors.amber.shade300
-                                  : Colors.white38,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: _muted
+                                    ? Colors.amber.shade200
+                                    : Colors.white,
+                                side: BorderSide(
+                                  color: _muted
+                                      ? Colors.amber.shade300
+                                      : Colors.white38,
+                                ),
+                                minimumSize: const Size(0, 44),
+                              ),
+                              icon: Icon(
+                                _muted
+                                    ? Icons.mic_off_rounded
+                                    : Icons.mic_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                _muted
+                                    ? (isFil ? 'Naka-Mute' : 'Unmute')
+                                    : (isFil ? 'I-Mute' : 'Mute'),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              onPressed: _toggleMute,
                             ),
-                            minimumSize: const Size(0, 48),
                           ),
-                          icon: Icon(
-                            _muted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                            size: 20,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: _lowSpeaker
+                                    ? Colors.tealAccent
+                                    : Colors.white,
+                                side: BorderSide(
+                                  color: _lowSpeaker
+                                      ? Colors.tealAccent
+                                      : Colors.white38,
+                                ),
+                                minimumSize: const Size(0, 44),
+                              ),
+                              icon: Icon(
+                                _lowSpeaker
+                                    ? Icons.volume_down_rounded
+                                    : Icons.volume_up_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                _lowSpeaker
+                                    ? (isFil ? 'Mahina' : 'Low Vol')
+                                    : (isFil ? 'Malakas' : 'Speaker'),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              onPressed: _toggleSpeakerLevel,
+                            ),
                           ),
-                          label: Text(
-                            _muted
-                                ? (isFil ? 'Naka-Mute' : 'Unmute')
-                                : (isFil ? 'I-Mute' : 'Mute'),
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                          onPressed: _toggleMute,
-                        ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(height: 10),
                     ],
-                    Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppTheme.dangerRed,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(0, 48),
-                        ),
-                        icon: const Icon(Icons.call_end_rounded, size: 20),
-                        label: Text(
-                          isFil ? 'Tapusin' : 'End Call',
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                        onPressed: () async {
-                          await _finishCall(
-                            reason: 'ended',
-                            finalPhase: _CallPhase.ended,
-                            note: 'Call ended.',
-                          );
-                          if (context.mounted) Navigator.pop(context);
-                        },
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.dangerRed,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, 48),
                       ),
+                      icon: const Icon(Icons.call_end_rounded, size: 20),
+                      label: Text(
+                        isFil ? 'Tapusin ang Tawag' : 'End Call',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      onPressed: () async {
+                        await _finishCall(
+                          reason: 'ended',
+                          finalPhase: _CallPhase.ended,
+                          note: 'Call ended.',
+                        );
+                        if (context.mounted) Navigator.pop(context);
+                      },
                     ),
                   ],
                 )
