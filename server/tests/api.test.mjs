@@ -1774,3 +1774,167 @@ test('Duplicate SOS burst guard (429 within 15s) and auto-resolve active SOS whe
   assert.ok(resolvedSos?.acknowledgedAt);
   assert.ok(resolvedSos?.acknowledgedBy?.includes('Confirmed Safe'));
 });
+
+test('In-app WebRTC voice call signaling enforces RBAC/household isolation, exchanges SDP + ICE, and notifies via push', async () => {
+  const store = new InMemoryStore();
+
+  const hh1 = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'voice.hh1@manila.ph',
+      password: 'Password123',
+      fullName: 'Maria Santos',
+      phoneNumber: '09175550101',
+      householdName: 'Santos Household',
+    },
+  });
+  assert.equal(hh1.status, 201);
+
+  const hh2 = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'voice.hh2@manila.ph',
+      password: 'Password123',
+      fullName: 'Pedro Cruz',
+      phoneNumber: '09175550202',
+      householdName: 'Cruz Household',
+    },
+  });
+  assert.equal(hh2.status, 201);
+
+  const admin = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'voice.admin@manila.ph',
+      password: 'Password123',
+      fullName: 'Manila DRRMO Dispatcher',
+      adminCode: 'DRRM-TEST-ADMIN',
+    },
+  });
+  assert.equal(admin.status, 201);
+
+  // Resident cannot initiate /admin/calls
+  const nonAdminCall = await callApi(store, '/admin/calls', {
+    method: 'POST',
+    token: hh1.json.token,
+    body: {
+      householdId: hh1.json.household.id,
+      offer: { type: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n' },
+    },
+  });
+  assert.equal(nonAdminCall.status, 403);
+
+  // Subscribe hh1 to web push and verify incoming call sends high-urgency push
+  const ecdh = createECDH('prime256v1');
+  ecdh.generateKeys();
+  await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    token: hh1.json.token,
+    body: {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/voice-hh1-device',
+      keys: {
+        p256dh: ecdh.getPublicKey().toString('base64url'),
+        auth: randomBytes(16).toString('base64url'),
+      },
+    },
+  });
+
+  const pushed = [];
+  const startRes = await callApi(store, '/admin/calls', {
+    method: 'POST',
+    token: admin.json.token,
+    body: {
+      householdId: hh1.json.household.id,
+      offer: { type: 'offer', sdp: 'v=0\r\no=- 123 1 IN IP4 127.0.0.1\r\ns=Offer\r\n' },
+      candidates: [
+        { candidate: 'candidate:1 1 UDP 2122252543 192.168.1.5 54321 typ host', sdpMid: '0', sdpMLineIndex: 0 },
+      ],
+    },
+    sendWebPush: async (sub, payload) => {
+      pushed.push({ endpoint: sub.endpoint, payload });
+      return { ok: true, status: 201, expired: false };
+    },
+  });
+  assert.equal(startRes.status, 201);
+  assert.equal(startRes.json.call.status, 'ringing');
+  assert.equal(startRes.json.call.callerCandidates.length, 1);
+  assert.equal(startRes.json.pushSent, 1);
+  assert.ok(pushed[0].payload.title.includes('Incoming Manila DRRMO Voice Call'));
+
+  const callId = startRes.json.call.id;
+
+  // Target household sees the incoming ringing call; unrelated household sees null & 403 on direct access
+  const incoming1 = await callApi(store, '/calls/incoming', { token: hh1.json.token });
+  assert.equal(incoming1.status, 200);
+  assert.equal(incoming1.json.call?.id, callId);
+
+  const incoming2 = await callApi(store, '/calls/incoming', { token: hh2.json.token });
+  assert.equal(incoming2.status, 200);
+  assert.equal(incoming2.json.call, null);
+
+  const forbiddenGet = await callApi(store, `/calls/${callId}`, { token: hh2.json.token });
+  assert.equal(forbiddenGet.status, 403);
+
+  const forbiddenAnswer = await callApi(store, `/calls/${callId}/answer`, {
+    method: 'POST',
+    token: hh2.json.token,
+    body: { answer: { type: 'answer', sdp: 'v=0\r\ns=Hijack\r\n' } },
+  });
+  assert.equal(forbiddenAnswer.status, 403);
+
+  // Target household answers call + adds ICE candidate
+  const answerRes = await callApi(store, `/calls/${callId}/answer`, {
+    method: 'POST',
+    token: hh1.json.token,
+    body: {
+      answer: { type: 'answer', sdp: 'v=0\r\no=- 456 1 IN IP4 127.0.0.1\r\ns=Answer\r\n' },
+      candidates: [
+        { candidate: 'candidate:2 1 UDP 2122252543 192.168.1.9 55555 typ host', sdpMid: '0', sdpMLineIndex: 0 },
+      ],
+    },
+  });
+  assert.equal(answerRes.status, 200);
+  assert.equal(answerRes.json.call.status, 'connected');
+  assert.equal(answerRes.json.call.answeredBy, 'Maria Santos');
+  assert.equal(answerRes.json.call.calleeCandidates.length, 1);
+
+  // Double-answering a connected call returns 409 Conflict
+  const doubleAnswer = await callApi(store, `/calls/${callId}/answer`, {
+    method: 'POST',
+    token: hh1.json.token,
+    body: { answer: { type: 'answer', sdp: 'v=0\r\ns=Dup\r\n' } },
+  });
+  assert.equal(doubleAnswer.status, 409);
+
+  // Admin polls call & sees answer + callee ICE, then appends another caller ICE candidate
+  const adminPoll = await callApi(store, `/calls/${callId}`, { token: admin.json.token });
+  assert.equal(adminPoll.status, 200);
+  assert.equal(adminPoll.json.call.answer?.type, 'answer');
+  assert.equal(adminPoll.json.call.calleeCandidates.length, 1);
+
+  const addIce = await callApi(store, `/calls/${callId}/ice`, {
+    method: 'POST',
+    token: admin.json.token,
+    body: {
+      candidates: [
+        { candidate: 'candidate:3 1 UDP 1686052607 203.177.1.2 60000 typ srflx', sdpMid: '0', sdpMLineIndex: 0 },
+      ],
+    },
+  });
+  assert.equal(addIce.status, 200);
+  assert.equal(addIce.json.call.callerCandidates.length, 2);
+
+  // Admin ends the call
+  const endRes = await callApi(store, `/calls/${callId}/end`, {
+    method: 'POST',
+    token: admin.json.token,
+    body: { reason: 'ended' },
+  });
+  assert.equal(endRes.status, 200);
+  assert.equal(endRes.json.call.status, 'ended');
+  assert.ok(endRes.json.call.endedAt);
+
+  // Incoming queue is now empty for hh1
+  const incomingAfter = await callApi(store, '/calls/incoming', { token: hh1.json.token });
+  assert.equal(incomingAfter.json.call, null);
+});

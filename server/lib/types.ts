@@ -275,3 +275,38 @@ export interface AdminOverviewData {
   auditLogs: AdminAuditLogRecord[];
   systemHealth: SystemHealthSnapshot;
 }
+
+export type VoiceCallStatus =
+  | 'ringing'
+  | 'connected'
+  | 'ended'
+  | 'declined'
+  | 'missed';
+
+export interface RtcSessionDescriptionData {
+  type: 'offer' | 'answer';
+  sdp: string;
+}
+
+export interface RtcIceCandidateData {
+  candidate: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+}
+
+export interface VoiceCallRecord {
+  id: string;
+  householdId: string;
+  callerName: string;
+  callerRole: UserRole;
+  callerUserId: string | null;
+  status: VoiceCallStatus;
+  offer: RtcSessionDescriptionData;
+  answer: RtcSessionDescriptionData | null;
+  callerCandidates: RtcIceCandidateData[];
+  calleeCandidates: RtcIceCandidateData[];
+  answeredBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+  endedAt: string | null;
+}

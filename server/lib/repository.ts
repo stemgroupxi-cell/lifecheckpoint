@@ -20,12 +20,16 @@ import type {
   PushSubscriptionRecord,
   RateLimitResult,
   RespondentRole,
+  RtcIceCandidateData,
+  RtcSessionDescriptionData,
   SafetyCheckinRecord,
   SyncBundle,
   TelemetryCacheRecord,
   UserRecord,
   UserRole,
   VapidKeyPair,
+  VoiceCallRecord,
+  VoiceCallStatus,
 } from './types.js';
 import { generateVapidKeyPair } from './webpush.js';
 
@@ -222,6 +226,33 @@ export interface DataStore {
     summary: string;
   }): Promise<AdminAuditLogRecord>;
   getAdminAuditLogs(limit?: number): Promise<AdminAuditLogRecord[]>;
+
+  createVoiceCall(input: {
+    householdId: string;
+    callerName: string;
+    callerRole: UserRole;
+    callerUserId: string | null;
+    offer: RtcSessionDescriptionData;
+  }): Promise<VoiceCallRecord>;
+  getVoiceCallById(id: string): Promise<VoiceCallRecord | null>;
+  getIncomingVoiceCallForHousehold(
+    householdId: string,
+    maxAgeSeconds?: number,
+  ): Promise<VoiceCallRecord | null>;
+  answerVoiceCall(
+    id: string,
+    answer: RtcSessionDescriptionData,
+    answeredBy: string,
+  ): Promise<VoiceCallRecord | null>;
+  appendVoiceCallIceCandidates(
+    id: string,
+    side: 'caller' | 'callee',
+    candidates: RtcIceCandidateData[],
+  ): Promise<VoiceCallRecord | null>;
+  endVoiceCall(
+    id: string,
+    reason: Extract<VoiceCallStatus, 'ended' | 'declined' | 'missed'>,
+  ): Promise<VoiceCallRecord | null>;
 }
 
 function toIso(val: unknown): string {
@@ -422,6 +453,53 @@ function mapAuditLogRow(row: Record<string, unknown>): AdminAuditLogRecord {
     targetId: String(row.target_id ?? ''),
     summary: String(row.summary ?? ''),
     createdAt: toIso(row.created_at),
+  };
+}
+
+function normalizeVoiceCallStatus(raw: unknown): VoiceCallStatus {
+  const val = String(raw ?? 'ringing').trim().toLowerCase();
+  if (
+    val === 'connected' ||
+    val === 'ended' ||
+    val === 'declined' ||
+    val === 'missed'
+  ) {
+    return val;
+  }
+  return 'ringing';
+}
+
+function mapVoiceCallRow(row: Record<string, unknown>): VoiceCallRecord {
+  const offerObj = parseJsonObject<Record<string, unknown>>(row.offer_sdp, {});
+  const answerRaw = row.answer_sdp
+    ? parseJsonObject<Record<string, unknown>>(row.answer_sdp, {})
+    : null;
+  const answerSdp =
+    answerRaw && typeof answerRaw.sdp === 'string' && answerRaw.sdp.length > 0
+      ? ({
+          type: 'answer',
+          sdp: answerRaw.sdp,
+        } as RtcSessionDescriptionData)
+      : null;
+
+  return {
+    id: String(row.id),
+    householdId: String(row.household_id),
+    callerName: String(row.caller_name ?? 'Manila DRRMO'),
+    callerRole: row.caller_role === 'household' ? 'household' : 'admin',
+    callerUserId: row.caller_user_id ? String(row.caller_user_id) : null,
+    status: normalizeVoiceCallStatus(row.status),
+    offer: {
+      type: 'offer',
+      sdp: typeof offerObj.sdp === 'string' ? offerObj.sdp : '',
+    },
+    answer: answerSdp,
+    callerCandidates: parseJsonArray<RtcIceCandidateData>(row.caller_candidates),
+    calleeCandidates: parseJsonArray<RtcIceCandidateData>(row.callee_candidates),
+    answeredBy: row.answered_by ? String(row.answered_by) : null,
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
+    endedAt: row.ended_at ? toIso(row.ended_at) : null,
   };
 }
 
@@ -1788,6 +1866,151 @@ export class PostgresStore implements DataStore {
     `;
     return rows.map(mapAuditLogRow);
   }
+
+  async createVoiceCall(input: {
+    householdId: string;
+    callerName: string;
+    callerRole: UserRole;
+    callerUserId: string | null;
+    offer: RtcSessionDescriptionData;
+  }): Promise<VoiceCallRecord> {
+    const sql = await ensureSchema();
+    // End any stale ringing calls to the same household so only one call rings at a time
+    await sql`
+      UPDATE voice_calls
+      SET status = 'missed', ended_at = NOW(), updated_at = NOW()
+      WHERE household_id = ${input.householdId}
+        AND status = 'ringing'
+    `;
+    const rows = await sql`
+      INSERT INTO voice_calls (
+        household_id, caller_name, caller_role, caller_user_id, status, offer_sdp
+      ) VALUES (
+        ${input.householdId},
+        ${input.callerName.slice(0, 100)},
+        ${input.callerRole},
+        ${input.callerUserId},
+        'ringing',
+        ${JSON.stringify(input.offer)}::jsonb
+      )
+      RETURNING *
+    `;
+    return mapVoiceCallRow(rows[0]);
+  }
+
+  async getVoiceCallById(id: string): Promise<VoiceCallRecord | null> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      SELECT * FROM voice_calls WHERE id = ${id} LIMIT 1
+    `;
+    return rows.length > 0 ? mapVoiceCallRow(rows[0]) : null;
+  }
+
+  async getIncomingVoiceCallForHousehold(
+    householdId: string,
+    maxAgeSeconds = 90,
+  ): Promise<VoiceCallRecord | null> {
+    const sql = await ensureSchema();
+    const safeAge = Math.max(15, Math.min(300, Math.round(maxAgeSeconds)));
+    const rows = await sql`
+      SELECT * FROM voice_calls
+      WHERE household_id = ${householdId}
+        AND status = 'ringing'
+        AND created_at >= NOW() - (${safeAge} * INTERVAL '1 second')
+      ORDER BY created_at DESC
+      LIMIT 1
+    `;
+    return rows.length > 0 ? mapVoiceCallRow(rows[0]) : null;
+  }
+
+  async answerVoiceCall(
+    id: string,
+    answer: RtcSessionDescriptionData,
+    answeredBy: string,
+  ): Promise<VoiceCallRecord | null> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      UPDATE voice_calls
+      SET
+        status = 'connected',
+        answer_sdp = ${JSON.stringify(answer)}::jsonb,
+        answered_by = ${answeredBy.slice(0, 100)},
+        updated_at = NOW()
+      WHERE id = ${id}
+        AND status = 'ringing'
+      RETURNING *
+    `;
+    return rows.length > 0 ? mapVoiceCallRow(rows[0]) : null;
+  }
+
+  async appendVoiceCallIceCandidates(
+    id: string,
+    side: 'caller' | 'callee',
+    candidates: RtcIceCandidateData[],
+  ): Promise<VoiceCallRecord | null> {
+    const sql = await ensureSchema();
+    if (candidates.length === 0) {
+      return this.getVoiceCallById(id);
+    }
+    const payload = JSON.stringify(candidates);
+    const rows =
+      side === 'caller'
+        ? await sql`
+            UPDATE voice_calls
+            SET
+              caller_candidates = (
+                SELECT COALESCE(jsonb_agg(elem), '[]'::jsonb)
+                FROM (
+                  SELECT elem
+                  FROM jsonb_array_elements(caller_candidates || ${payload}::jsonb) WITH ORDINALITY AS t(elem, ord)
+                  ORDER BY ord ASC
+                  LIMIT 40
+                ) sub
+              ),
+              updated_at = NOW()
+            WHERE id = ${id}
+              AND status IN ('ringing', 'connected')
+            RETURNING *
+          `
+        : await sql`
+            UPDATE voice_calls
+            SET
+              callee_candidates = (
+                SELECT COALESCE(jsonb_agg(elem), '[]'::jsonb)
+                FROM (
+                  SELECT elem
+                  FROM jsonb_array_elements(callee_candidates || ${payload}::jsonb) WITH ORDINALITY AS t(elem, ord)
+                  ORDER BY ord ASC
+                  LIMIT 40
+                ) sub
+              ),
+              updated_at = NOW()
+            WHERE id = ${id}
+              AND status IN ('ringing', 'connected')
+            RETURNING *
+          `;
+    return rows.length > 0 ? mapVoiceCallRow(rows[0]) : null;
+  }
+
+  async endVoiceCall(
+    id: string,
+    reason: Extract<VoiceCallStatus, 'ended' | 'declined' | 'missed'>,
+  ): Promise<VoiceCallRecord | null> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      UPDATE voice_calls
+      SET
+        status = CASE
+          WHEN status IN ('ended', 'declined', 'missed') THEN status
+          ELSE ${reason}
+        END,
+        ended_at = COALESCE(ended_at, NOW()),
+        updated_at = NOW()
+      WHERE id = ${id}
+      RETURNING *
+    `;
+    return rows.length > 0 ? mapVoiceCallRow(rows[0]) : null;
+  }
 }
 
 export class InMemoryStore implements DataStore {
@@ -1804,6 +2027,7 @@ export class InMemoryStore implements DataStore {
   private floodCorridors = new Map<string, FloodCorridorRecord>();
   private rateLimits = new Map<string, { count: number; windowStartMs: number }>();
   private auditLogs: AdminAuditLogRecord[] = [];
+  private voiceCalls = new Map<string, VoiceCallRecord>();
 
   constructor() {
     const seeds: EvacuationCenterRecord[] = [
@@ -2771,6 +2995,109 @@ export class InMemoryStore implements DataStore {
   async getAdminAuditLogs(limit = 100): Promise<AdminAuditLogRecord[]> {
     const safeLimit = Math.max(1, Math.min(500, Math.round(limit)));
     return this.auditLogs.slice(0, safeLimit);
+  }
+
+  async createVoiceCall(input: {
+    householdId: string;
+    callerName: string;
+    callerRole: UserRole;
+    callerUserId: string | null;
+    offer: RtcSessionDescriptionData;
+  }): Promise<VoiceCallRecord> {
+    const now = new Date().toISOString();
+    for (const existing of this.voiceCalls.values()) {
+      if (existing.householdId === input.householdId && existing.status === 'ringing') {
+        existing.status = 'missed';
+        existing.endedAt = now;
+        existing.updatedAt = now;
+      }
+    }
+    const rec: VoiceCallRecord = {
+      id: randomUUID(),
+      householdId: input.householdId,
+      callerName: input.callerName.slice(0, 100),
+      callerRole: input.callerRole,
+      callerUserId: input.callerUserId,
+      status: 'ringing',
+      offer: input.offer,
+      answer: null,
+      callerCandidates: [],
+      calleeCandidates: [],
+      answeredBy: null,
+      createdAt: now,
+      updatedAt: now,
+      endedAt: null,
+    };
+    this.voiceCalls.set(rec.id, rec);
+    return { ...rec };
+  }
+
+  async getVoiceCallById(id: string): Promise<VoiceCallRecord | null> {
+    const rec = this.voiceCalls.get(id);
+    return rec ? { ...rec } : null;
+  }
+
+  async getIncomingVoiceCallForHousehold(
+    householdId: string,
+    maxAgeSeconds = 90,
+  ): Promise<VoiceCallRecord | null> {
+    const cutoff = Date.now() - Math.max(15, Math.min(300, maxAgeSeconds)) * 1000;
+    const matches = Array.from(this.voiceCalls.values())
+      .filter(
+        (c) =>
+          c.householdId === householdId &&
+          c.status === 'ringing' &&
+          new Date(c.createdAt).getTime() >= cutoff,
+      )
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return matches.length > 0 ? { ...matches[0] } : null;
+  }
+
+  async answerVoiceCall(
+    id: string,
+    answer: RtcSessionDescriptionData,
+    answeredBy: string,
+  ): Promise<VoiceCallRecord | null> {
+    const rec = this.voiceCalls.get(id);
+    if (!rec || rec.status !== 'ringing') return null;
+    rec.status = 'connected';
+    rec.answer = answer;
+    rec.answeredBy = answeredBy.slice(0, 100);
+    rec.updatedAt = new Date().toISOString();
+    return { ...rec };
+  }
+
+  async appendVoiceCallIceCandidates(
+    id: string,
+    side: 'caller' | 'callee',
+    candidates: RtcIceCandidateData[],
+  ): Promise<VoiceCallRecord | null> {
+    const rec = this.voiceCalls.get(id);
+    if (!rec || (rec.status !== 'ringing' && rec.status !== 'connected')) {
+      return null;
+    }
+    if (side === 'caller') {
+      rec.callerCandidates = [...rec.callerCandidates, ...candidates].slice(0, 40);
+    } else {
+      rec.calleeCandidates = [...rec.calleeCandidates, ...candidates].slice(0, 40);
+    }
+    rec.updatedAt = new Date().toISOString();
+    return { ...rec };
+  }
+
+  async endVoiceCall(
+    id: string,
+    reason: Extract<VoiceCallStatus, 'ended' | 'declined' | 'missed'>,
+  ): Promise<VoiceCallRecord | null> {
+    const rec = this.voiceCalls.get(id);
+    if (!rec) return null;
+    const now = new Date().toISOString();
+    if (rec.status === 'ringing' || rec.status === 'connected') {
+      rec.status = reason;
+    }
+    rec.endedAt = rec.endedAt ?? now;
+    rec.updatedAt = now;
+    return { ...rec };
   }
 }
 

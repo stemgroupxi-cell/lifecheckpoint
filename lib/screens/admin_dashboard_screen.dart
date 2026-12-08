@@ -19,6 +19,7 @@ import '../utils/location_service.dart';
 import '../utils/pwa_bridge.dart';
 import '../widgets/manila_map_picker.dart';
 import '../widgets/responsive_container.dart';
+import '../widgets/voice_call_dialog.dart';
 
 class _CityPreset {
   final String label;
@@ -2143,6 +2144,63 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                     '${h['packedCount'] ?? 0} of ${h['itemCount'] ?? 0} Go-Bag items packed${updatedAt != null ? ' • Last synced ${DateFormat('MMM d, h:mm a').format(updatedAt.toLocal())}' : ''}',
                     style: TextStyle(fontSize: 12.5, color: subtleText),
                   ),
+                  if ((h['id'] ?? '').toString().trim().isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: Colors.teal.shade700,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 42),
+                        ),
+                        icon: const Icon(
+                          Icons.wifi_calling_3_rounded,
+                          size: 18,
+                        ),
+                        label: const Text(
+                          'In-App Voice Call (Free • Laptop / Mobile)',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        onPressed: () {
+                          final hhId = (h['id'] ?? '').toString().trim();
+                          final hhName =
+                              (h['name'] ?? 'Household').toString();
+                          String? fallbackPhone;
+                          for (final acc in accounts) {
+                            final p =
+                                (acc['phoneNumber'] ?? '').toString().trim();
+                            if (p.isNotEmpty) {
+                              fallbackPhone = p;
+                              break;
+                            }
+                          }
+                          if (fallbackPhone == null) {
+                            for (final ct in emergencyContacts) {
+                              final p =
+                                  (ct['phoneNumber'] ?? '').toString().trim();
+                              if (p.isNotEmpty) {
+                                fallbackPhone = p;
+                                break;
+                              }
+                            }
+                          }
+                          VoiceCallDialog.startAdminCall(
+                            ctx,
+                            householdId: hhId,
+                            householdName: hhName,
+                            contactPhone: fallbackPhone,
+                            adminCode: _activeAdminCode.isNotEmpty
+                                ? _activeAdminCode
+                                : null,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                   const Divider(height: 24),
                   Row(
                     children: [
@@ -5510,6 +5568,48 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                           spacing: 8,
                           runSpacing: 8,
                           children: [
+                            if ((c['householdId'] ?? '')
+                                .toString()
+                                .trim()
+                                .isNotEmpty)
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.teal.shade700,
+                                  foregroundColor: Colors.white,
+                                  minimumSize: const Size(0, 36),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.wifi_calling_3_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text(
+                                  'Voice Call',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  VoiceCallDialog.startAdminCall(
+                                    context,
+                                    householdId: (c['householdId'] ?? '')
+                                        .toString()
+                                        .trim(),
+                                    householdName:
+                                        (c['householdName'] ?? 'Household')
+                                            .toString(),
+                                    contactPhone: contactPhone.isNotEmpty
+                                        ? contactPhone
+                                        : null,
+                                    adminCode: _activeAdminCode.isNotEmpty
+                                        ? _activeAdminCode
+                                        : null,
+                                  );
+                                },
+                              ),
                             if (contactPhone.isNotEmpty) ...[
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
@@ -6303,6 +6403,47 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                           spacing: 8,
                           runSpacing: 6,
                           children: [
+                            if ((sc['householdId'] ?? '')
+                                .toString()
+                                .trim()
+                                .isNotEmpty)
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.teal.shade700,
+                                  foregroundColor: Colors.white,
+                                  minimumSize: const Size(0, 34),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.wifi_calling_3_rounded,
+                                  size: 15,
+                                ),
+                                label: const Text(
+                                  'Voice Call',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                onPressed: () {
+                                  VoiceCallDialog.startAdminCall(
+                                    context,
+                                    householdId: (sc['householdId'] ?? '')
+                                        .toString()
+                                        .trim(),
+                                    householdName:
+                                        (sc['householdName'] ?? 'Household')
+                                            .toString(),
+                                    contactPhone:
+                                        phone.isNotEmpty ? phone : null,
+                                    adminCode: _activeAdminCode.isNotEmpty
+                                        ? _activeAdminCode
+                                        : null,
+                                  );
+                                },
+                              ),
                             if (phone.isNotEmpty) ...[
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(

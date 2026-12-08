@@ -24,6 +24,8 @@ import type {
   KitItemRecord,
   PushSubscriptionRecord,
   RespondentRole,
+  RtcIceCandidateData,
+  RtcSessionDescriptionData,
   UserRole,
 } from './types.js';
 import {
@@ -63,6 +65,73 @@ function normalizePhoneNumber(raw: unknown): string {
 
 function isValidPhoneNumber(phone: string): boolean {
   return /^09\d{9}$/.test(phone);
+}
+
+function parseRtcSdp(
+  raw: unknown,
+  expectedType: 'offer' | 'answer',
+): RtcSessionDescriptionData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const sdp = typeof obj.sdp === 'string' ? obj.sdp.trim() : '';
+  const type =
+    typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : expectedType;
+  if (!sdp || sdp.length > 32_768 || type !== expectedType) return null;
+  return { type: expectedType, sdp };
+}
+
+function parseRtcIceCandidates(raw: unknown): RtcIceCandidateData[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RtcIceCandidateData[] = [];
+  for (const item of raw) {
+    if (out.length >= 25) break;
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const candidate =
+      typeof obj.candidate === 'string' ? obj.candidate.trim() : '';
+    if (!candidate || candidate.length > 1024) continue;
+    const sdpMid =
+      typeof obj.sdpMid === 'string' ? obj.sdpMid.slice(0, 64) : null;
+    const sdpMLineIndex =
+      typeof obj.sdpMLineIndex === 'number' &&
+      Number.isFinite(obj.sdpMLineIndex)
+        ? Math.max(0, Math.min(32, Math.round(obj.sdpMLineIndex)))
+        : null;
+    out.push({ candidate, sdpMid, sdpMLineIndex });
+  }
+  return out;
+}
+
+async function authorizeVoiceCallParticipant(
+  req: Request,
+  store: DataStore,
+  claims: JwtClaims | null,
+  callHouseholdId: string,
+): Promise<
+  { ok: true; side: 'caller' | 'callee' } | { ok: false; response: Response }
+> {
+  if (claims?.role === 'admin') {
+    return { ok: true, side: 'caller' };
+  }
+  const providedCode = req.headers.get('x-admin-code')?.trim() ?? '';
+  if (providedCode) {
+    const denied = await verifyAdminCodeWithRateLimit(
+      req,
+      store,
+      claims,
+      providedCode,
+      'Invalid admin authorization for voice call.',
+    );
+    if (denied) return { ok: false, response: denied };
+    return { ok: true, side: 'caller' };
+  }
+  if (claims && claims.householdId === callHouseholdId) {
+    return { ok: true, side: 'callee' };
+  }
+  return {
+    ok: false,
+    response: json({ error: 'Not authorized to access this voice call.' }, 403),
+  };
 }
 
 function json(
@@ -2556,6 +2625,259 @@ export async function handleApiRequest(
           'cache-control': 'no-store',
         },
       });
+    }
+
+    // ─── In-App WebRTC Voice Call Signaling (Free App-to-App Rescue Audio) ───
+
+    if (method === 'POST' && path === '/admin/calls') {
+      const claims = await getActiveSession(req, store);
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required to start an in-app voice call.',
+      );
+      if (denied) return denied;
+
+      const ip = getClientIp(req);
+      const limited = await checkRateLimitOrReject(
+        store,
+        `admin_call:${ip}`,
+        20,
+        5 * 60 * 1000,
+      );
+      if (limited) return limited;
+
+      const body = await parseJsonBody(req);
+      const householdId =
+        typeof body.householdId === 'string' ? body.householdId.trim() : '';
+      if (!UUID_REGEX.test(householdId)) {
+        return json({ error: 'Valid target householdId is required.' }, 400);
+      }
+
+      const offer = parseRtcSdp(body.offer, 'offer');
+      if (!offer) {
+        return json({ error: 'Valid WebRTC SDP offer is required.' }, 400);
+      }
+
+      const household = await store.getHouseholdById(householdId);
+      if (!household) {
+        return json({ error: 'Target household not found.' }, 404);
+      }
+
+      const callerName =
+        (typeof body.callerName === 'string' && body.callerName.trim()) ||
+        claims?.fullName ||
+        'Manila DRRMO';
+
+      const call = await store.createVoiceCall({
+        householdId: household.id,
+        callerName: callerName.slice(0, 100),
+        callerRole: 'admin',
+        callerUserId: claims?.sub ?? null,
+        offer,
+      });
+
+      const initialIce = parseRtcIceCandidates(body.candidates);
+      const finalCall =
+        initialIce.length > 0
+          ? (await store.appendVoiceCallIceCandidates(
+              call.id,
+              'caller',
+              initialIce,
+            )) ?? call
+          : call;
+
+      let pushSent = 0;
+      try {
+        const hhSubs = await store.getHouseholdPushSubscriptions(household.id);
+        if (hhSubs.length > 0) {
+          const sender = options.sendWebPush ?? sendWebPushNotification;
+          const pushRes = await dispatchWebPushBatches(
+            hhSubs,
+            {
+              title: '📞 Incoming Manila DRRMO Voice Call',
+              body: `${callerName} is calling ${household.name} in-app. Open LifeCheckpoint to answer!`,
+              severity: 'critical',
+              tag: `voice-call-${finalCall.id}`,
+              url: './',
+            },
+            store,
+            sender,
+            { urgency: 'high', ttlSeconds: 90, deadlineMs: 3000 },
+          );
+          pushSent = pushRes.sent;
+        }
+      } catch {
+        // Non-fatal: call record is already live for in-app polling
+      }
+
+      await logAdminAction(
+        store,
+        claims,
+        'INITIATE_VOICE_CALL',
+        'household',
+        household.id,
+        `Initiated in-app WebRTC voice call to ${household.name} (push sent: ${pushSent})`,
+      );
+
+      return json({ call: finalCall, pushSent }, 201);
+    }
+
+    if (method === 'GET' && path === '/calls/incoming') {
+      const claims = await getActiveSession(req, store);
+      if (!claims) {
+        return json({ error: 'Authentication required.' }, 401);
+      }
+      if (!claims.householdId || claims.role === 'admin') {
+        return json({ call: null });
+      }
+      const call = await store.getIncomingVoiceCallForHousehold(
+        claims.householdId,
+        90,
+      );
+      return json({ call });
+    }
+
+    if (method === 'GET' && path.startsWith('/calls/')) {
+      const callId = path.slice('/calls/'.length).trim();
+      if (!UUID_REGEX.test(callId)) {
+        return json({ error: 'Invalid voice call ID.' }, 400);
+      }
+      const call = await store.getVoiceCallById(callId);
+      if (!call) {
+        return json({ error: 'Voice call not found.' }, 404);
+      }
+      const claims = await getActiveSession(req, store);
+      const authz = await authorizeVoiceCallParticipant(
+        req,
+        store,
+        claims,
+        call.householdId,
+      );
+      if (!authz.ok) return authz.response;
+      return json({ call });
+    }
+
+    if (
+      method === 'POST' &&
+      path.startsWith('/calls/') &&
+      path.endsWith('/answer')
+    ) {
+      const callId = path
+        .slice('/calls/'.length, -'/answer'.length)
+        .trim();
+      if (!UUID_REGEX.test(callId)) {
+        return json({ error: 'Invalid voice call ID.' }, 400);
+      }
+      const claims = await getActiveSession(req, store);
+      if (!claims) {
+        return json({ error: 'Authentication required.' }, 401);
+      }
+      const existing = await store.getVoiceCallById(callId);
+      if (!existing) {
+        return json({ error: 'Voice call not found.' }, 404);
+      }
+      if (existing.householdId !== claims.householdId) {
+        return json(
+          { error: 'Not authorized to answer this voice call.' },
+          403,
+        );
+      }
+      const body = await parseJsonBody(req);
+      const answer = parseRtcSdp(body.answer, 'answer');
+      if (!answer) {
+        return json({ error: 'Valid WebRTC SDP answer is required.' }, 400);
+      }
+      const answered = await store.answerVoiceCall(
+        callId,
+        answer,
+        claims.fullName || 'Household Member',
+      );
+      if (!answered) {
+        return json(
+          { error: 'This call is no longer ringing or was already answered.' },
+          409,
+        );
+      }
+      const initialIce = parseRtcIceCandidates(body.candidates);
+      const finalCall =
+        initialIce.length > 0
+          ? (await store.appendVoiceCallIceCandidates(
+              callId,
+              'callee',
+              initialIce,
+            )) ?? answered
+          : answered;
+      return json({ call: finalCall });
+    }
+
+    if (
+      method === 'POST' &&
+      path.startsWith('/calls/') &&
+      path.endsWith('/ice')
+    ) {
+      const callId = path.slice('/calls/'.length, -'/ice'.length).trim();
+      if (!UUID_REGEX.test(callId)) {
+        return json({ error: 'Invalid voice call ID.' }, 400);
+      }
+      const existing = await store.getVoiceCallById(callId);
+      if (!existing) {
+        return json({ error: 'Voice call not found.' }, 404);
+      }
+      const claims = await getActiveSession(req, store);
+      const authz = await authorizeVoiceCallParticipant(
+        req,
+        store,
+        claims,
+        existing.householdId,
+      );
+      if (!authz.ok) return authz.response;
+
+      const body = await parseJsonBody(req);
+      const candidates = parseRtcIceCandidates(body.candidates);
+      if (candidates.length === 0) {
+        return json({ call: existing, added: 0 });
+      }
+      const updated = await store.appendVoiceCallIceCandidates(
+        callId,
+        authz.side,
+        candidates,
+      );
+      return json({ call: updated ?? existing, added: candidates.length });
+    }
+
+    if (
+      method === 'POST' &&
+      path.startsWith('/calls/') &&
+      path.endsWith('/end')
+    ) {
+      const callId = path.slice('/calls/'.length, -'/end'.length).trim();
+      if (!UUID_REGEX.test(callId)) {
+        return json({ error: 'Invalid voice call ID.' }, 400);
+      }
+      const existing = await store.getVoiceCallById(callId);
+      if (!existing) {
+        return json({ error: 'Voice call not found.' }, 404);
+      }
+      const claims = await getActiveSession(req, store);
+      const authz = await authorizeVoiceCallParticipant(
+        req,
+        store,
+        claims,
+        existing.householdId,
+      );
+      if (!authz.ok) return authz.response;
+
+      const body = await parseJsonBody(req);
+      const rawReason =
+        typeof body.reason === 'string' ? body.reason.trim().toLowerCase() : '';
+      const reason: 'ended' | 'declined' | 'missed' =
+        rawReason === 'declined' || rawReason === 'missed'
+          ? rawReason
+          : 'ended';
+      const ended = await store.endVoiceCall(callId, reason);
+      return json({ call: ended ?? existing });
     }
 
     return json({ error: `Route not found: ${method} ${path}` }, 404);

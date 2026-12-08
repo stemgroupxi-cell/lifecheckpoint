@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'providers/auth_provider.dart';
@@ -16,7 +17,9 @@ import 'utils/app_strings.dart';
 import 'utils/app_theme.dart';
 import 'utils/pwa_bridge.dart';
 import 'utils/sos_sheet.dart';
+import 'utils/voice_call_bridge.dart';
 import 'widgets/responsive_container.dart';
+import 'widgets/voice_call_dialog.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -73,6 +76,39 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   void Function()? _disposeConnectivity;
   void Function()? _disposeVisibility;
   DateTime? _lastFocusRefreshAt;
+  Timer? _incomingCallTimer;
+  bool _checkingIncomingCall = false;
+  bool _voiceCallDialogOpen = false;
+  String? _lastHandledCallId;
+
+  Future<void> _checkIncomingVoiceCall() async {
+    if (!mounted ||
+        !_isOnline ||
+        !isDocumentVisible() ||
+        _checkingIncomingCall ||
+        _voiceCallDialogOpen ||
+        !isWebRtcVoiceSupported()) {
+      return;
+    }
+    final auth = context.read<AuthProvider>();
+    if (!auth.isAuthenticated || auth.isAdmin) return;
+    _checkingIncomingCall = true;
+    try {
+      final call = await auth.fetchIncomingVoiceCall();
+      if (!mounted || call == null || _voiceCallDialogOpen) return;
+      final id = (call['id'] ?? '').toString().trim();
+      if (id.isEmpty || id == _lastHandledCallId) return;
+      _lastHandledCallId = id;
+      _voiceCallDialogOpen = true;
+      try {
+        await VoiceCallDialog.showIncomingResidentCall(context, call: call);
+      } finally {
+        _voiceCallDialogOpen = false;
+      }
+    } finally {
+      _checkingIncomingCall = false;
+    }
+  }
 
   @override
   void initState() {
@@ -96,6 +132,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           lng: emergency.userLng,
         );
         emergency.refreshPublicShelters();
+        _checkIncomingVoiceCall();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: AppTheme.safeGreen,
@@ -128,7 +165,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       monitoring.refreshFloodCorridors(notify: true);
       monitoring.refreshCheckinsOnly(notify: true, detectNewReply: true);
       emergency.refreshPublicShelters();
+      _checkIncomingVoiceCall();
     });
+    _incomingCallTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => _checkIncomingVoiceCall(),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _syncWired) return;
       _syncWired = true;
@@ -265,6 +307,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   void dispose() {
+    _incomingCallTimer?.cancel();
     _disposeConnectivity?.call();
     _disposeVisibility?.call();
     super.dispose();

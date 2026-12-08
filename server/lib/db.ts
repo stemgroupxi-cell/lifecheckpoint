@@ -94,6 +94,7 @@ export async function ensureSchema(): Promise<SqlClient> {
             to_regclass('public.flood_corridors') AS has_flood_corridors,
             to_regclass('public.api_rate_limits') AS has_rate_limits,
             to_regclass('public.admin_audit_logs') AS has_audit_logs,
+            to_regclass('public.voice_calls') AS has_voice_calls,
             EXISTS (
               SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public'
@@ -133,6 +134,7 @@ export async function ensureSchema(): Promise<SqlClient> {
           c0?.has_flood_corridors &&
           c0?.has_rate_limits &&
           c0?.has_audit_logs &&
+          c0?.has_voice_calls &&
           c0?.has_auth_hardening_cols &&
           c0?.has_occupancy_col &&
           c0?.has_eval_role_col &&
@@ -152,6 +154,7 @@ export async function ensureSchema(): Promise<SqlClient> {
                 to_regclass('public.flood_corridors') AS has_flood_corridors,
                 to_regclass('public.api_rate_limits') AS has_rate_limits,
                 to_regclass('public.admin_audit_logs') AS has_audit_logs,
+                to_regclass('public.voice_calls') AS has_voice_calls,
                 EXISTS (
                   SELECT 1 FROM information_schema.columns
                   WHERE table_schema = 'public'
@@ -238,6 +241,9 @@ export async function ensureSchema(): Promise<SqlClient> {
               }
               if (!check[0]?.has_audit_logs) {
                 await ensureAdminAuditTable(q);
+              }
+              if (!check[0]?.has_voice_calls) {
+                await ensureVoiceCallsTable(q);
               }
               await syncOfficialShelterCoordinates(q);
             }
@@ -377,6 +383,35 @@ async function ensureAdminAuditTable(sql: SqlClient): Promise<void> {
   await sql`CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created ON admin_audit_logs (created_at DESC)`;
   await sql`ALTER TABLE admin_audit_logs ENABLE ROW LEVEL SECURITY`;
   await safeRevokeTable(sql, 'admin_audit_logs');
+}
+
+async function ensureVoiceCallsTable(sql: SqlClient): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS voice_calls (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      household_id UUID NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      caller_name TEXT NOT NULL DEFAULT 'Manila DRRMO',
+      caller_role TEXT NOT NULL DEFAULT 'admin' CHECK (caller_role IN ('admin', 'household')),
+      caller_user_id UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'ringing' CHECK (status IN ('ringing', 'connected', 'ended', 'declined', 'missed')),
+      offer_sdp JSONB NOT NULL,
+      answer_sdp JSONB NULL,
+      caller_candidates JSONB NOT NULL DEFAULT '[]'::jsonb,
+      callee_candidates JSONB NOT NULL DEFAULT '[]'::jsonb,
+      answered_by TEXT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      ended_at TIMESTAMPTZ NULL
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_voice_calls_household_active
+    ON voice_calls (household_id, created_at DESC)
+    WHERE status IN ('ringing', 'connected')
+  `;
+  await sql`CREATE INDEX IF NOT EXISTS idx_voice_calls_created ON voice_calls (created_at DESC)`;
+  await sql`ALTER TABLE voice_calls ENABLE ROW LEVEL SECURITY`;
+  await safeRevokeTable(sql, 'voice_calls');
 }
 
 async function runBootstrap(sql: SqlClient): Promise<void> {
@@ -557,6 +592,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
   await ensureFloodCorridorsTable(sql);
   await ensureRateLimitsTable(sql);
   await ensureAdminAuditTable(sql);
+  await ensureVoiceCallsTable(sql);
 
   await sql`
     INSERT INTO evacuation_centers (

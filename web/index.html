@@ -772,6 +772,392 @@
       });
     };
 
+    // In-App Free WebRTC Voice Call Engine (Audio-Only Peer-to-Peer + Incoming Ringtone)
+    window.__lcRtc = {
+      pc: null,
+      localStream: null,
+      remoteStream: null,
+      audioEl: null,
+      localIceQueue: [],
+      pendingRemoteIce: [],
+      seenRemoteIce: {},
+      muted: false,
+      hasRemoteAudio: false,
+      ringTimer: null,
+      ringAutoStop: null,
+    };
+
+    window.__lcRtcSupported = function () {
+      try {
+        return !!(
+          typeof window !== 'undefined' &&
+          window.RTCPeerConnection &&
+          navigator.mediaDevices &&
+          navigator.mediaDevices.getUserMedia
+        );
+      } catch (_) {
+        return false;
+      }
+    };
+
+    window.__lcStopRingtone = function () {
+      try {
+        var r = window.__lcRtc;
+        if (r.ringTimer) {
+          clearInterval(r.ringTimer);
+          r.ringTimer = null;
+        }
+        if (r.ringAutoStop) {
+          clearTimeout(r.ringAutoStop);
+          r.ringAutoStop = null;
+        }
+      } catch (_) {}
+    };
+
+    window.__lcStartRingtone = function () {
+      try {
+        window.__lcStopRingtone();
+        var r = window.__lcRtc;
+        function playRingBurst() {
+          try {
+            var ctx = window.__lcEnsureAudioCtx();
+            if (!ctx || ctx.state === 'suspended') return;
+            var now = ctx.currentTime;
+            var osc1 = ctx.createOscillator();
+            var osc2 = ctx.createOscillator();
+            var gain = ctx.createGain();
+            osc1.type = 'sine';
+            osc2.type = 'sine';
+            osc1.frequency.setValueAtTime(440, now);
+            osc2.frequency.setValueAtTime(480, now);
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.exponentialRampToValueAtTime(0.14, now + 0.04);
+            gain.gain.setValueAtTime(0.14, now + 0.68);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.78);
+            osc1.connect(gain);
+            osc2.connect(gain);
+            gain.connect(ctx.destination);
+            osc1.start(now);
+            osc2.start(now);
+            osc1.stop(now + 0.8);
+            osc2.stop(now + 0.8);
+          } catch (_) {}
+        }
+        playRingBurst();
+        r.ringTimer = setInterval(playRingBurst, 2400);
+        r.ringAutoStop = setTimeout(window.__lcStopRingtone, 60000);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    };
+
+    window.__lcRtcEnsureAudioEl = function () {
+      var r = window.__lcRtc;
+      if (!r.audioEl) {
+        var el = document.getElementById('lc-remote-audio');
+        if (!el) {
+          el = document.createElement('audio');
+          el.id = 'lc-remote-audio';
+          el.autoplay = true;
+          el.setAttribute('playsinline', 'true');
+          el.style.display = 'none';
+          document.body.appendChild(el);
+        }
+        r.audioEl = el;
+      }
+      r.audioEl.muted = false;
+      r.audioEl.volume = 1.0;
+      return r.audioEl;
+    };
+
+    window.__lcRtcHangup = function () {
+      try {
+        window.__lcStopRingtone();
+        var r = window.__lcRtc;
+        if (r.localStream) {
+          try {
+            r.localStream.getTracks().forEach(function (t) { t.stop(); });
+          } catch (_) {}
+          r.localStream = null;
+        }
+        if (r.pc) {
+          try {
+            r.pc.ontrack = null;
+            r.pc.onicecandidate = null;
+            r.pc.close();
+          } catch (_) {}
+          r.pc = null;
+        }
+        if (r.audioEl) {
+          try {
+            r.audioEl.pause();
+            r.audioEl.srcObject = null;
+          } catch (_) {}
+        }
+        r.remoteStream = null;
+        r.localIceQueue = [];
+        r.pendingRemoteIce = [];
+        r.seenRemoteIce = {};
+        r.muted = false;
+        r.hasRemoteAudio = false;
+      } catch (_) {}
+    };
+
+    window.__lcRtcCreatePeer = async function () {
+      window.__lcRtcHangup();
+      var r = window.__lcRtc;
+      var audioEl = window.__lcRtcEnsureAudioEl();
+      var stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+      } catch (err) {
+        var errName = (err && err.name) ? String(err.name) : 'Error';
+        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+          throw new Error('Microphone permission was blocked. Allow mic access in your browser bar and try again.');
+        }
+        if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+          throw new Error('No microphone was found on this device.');
+        }
+        throw new Error('Could not access microphone (' + errName + ').');
+      }
+
+      r.localStream = stream;
+      r.muted = false;
+      r.hasRemoteAudio = false;
+      r.localIceQueue = [];
+      r.pendingRemoteIce = [];
+      r.seenRemoteIce = {};
+
+      var pc = new RTCPeerConnection({
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' },
+          { urls: 'stun:stun.cloudflare.com:3478' },
+        ],
+      });
+      r.pc = pc;
+
+      stream.getTracks().forEach(function (track) {
+        pc.addTrack(track, stream);
+      });
+
+      pc.onicecandidate = function (ev) {
+        if (ev && ev.candidate && ev.candidate.candidate) {
+          r.localIceQueue.push({
+            candidate: ev.candidate.candidate,
+            sdpMid: ev.candidate.sdpMid,
+            sdpMLineIndex: ev.candidate.sdpMLineIndex,
+          });
+        }
+      };
+
+      pc.ontrack = function (ev) {
+        try {
+          var remoteStream =
+            (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+          r.remoteStream = remoteStream;
+          audioEl.srcObject = remoteStream;
+          audioEl.muted = false;
+          r.hasRemoteAudio = true;
+          var p = audioEl.play();
+          if (p && p.catch) p.catch(function () {});
+        } catch (_) {}
+      };
+
+      return pc;
+    };
+
+    window.__lcRtcWaitInitialIce = function (pc, timeoutMs) {
+      return new Promise(function (resolve) {
+        if (!pc || pc.iceGatheringState === 'complete') {
+          resolve();
+          return;
+        }
+        var done = false;
+        function finish() {
+          if (done) return;
+          done = true;
+          try { pc.removeEventListener('icegatheringstatechange', onState); } catch (_) {}
+          resolve();
+        }
+        function onState() {
+          if (pc.iceGatheringState === 'complete') finish();
+        }
+        try { pc.addEventListener('icegatheringstatechange', onState); } catch (_) {}
+        setTimeout(finish, timeoutMs || 900);
+      });
+    };
+
+    window.__lcRtcStartCaller = async function () {
+      try {
+        if (!window.__lcRtcSupported()) {
+          return JSON.stringify({
+            ok: false,
+            error: 'In-app voice calling requires a modern HTTPS browser with microphone support.',
+          });
+        }
+        var pc = await window.__lcRtcCreatePeer();
+        var offer = await pc.createOffer({ offerToReceiveAudio: true });
+        await pc.setLocalDescription(offer);
+        await window.__lcRtcWaitInitialIce(pc, 900);
+        var r = window.__lcRtc;
+        var initialCandidates = r.localIceQueue.slice();
+        r.localIceQueue = [];
+        return JSON.stringify({
+          ok: true,
+          offer: { type: offer.type, sdp: offer.sdp },
+          candidates: initialCandidates,
+        });
+      } catch (err) {
+        window.__lcRtcHangup();
+        return JSON.stringify({
+          ok: false,
+          error: (err && err.message) ? String(err.message) : 'Could not start voice call.',
+        });
+      }
+    };
+
+    window.__lcRtcAcceptCallee = async function (offerJson) {
+      try {
+        if (!window.__lcRtcSupported()) {
+          return JSON.stringify({
+            ok: false,
+            error: 'In-app voice calling is not supported on this browser.',
+          });
+        }
+        window.__lcStopRingtone();
+        var offerObj = JSON.parse(offerJson || '{}');
+        if (!offerObj || !offerObj.sdp) {
+          return JSON.stringify({ ok: false, error: 'Invalid call offer.' });
+        }
+        var pc = await window.__lcRtcCreatePeer();
+        await pc.setRemoteDescription(new RTCSessionDescription(offerObj));
+        var answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await window.__lcRtcWaitInitialIce(pc, 900);
+        var r = window.__lcRtc;
+        var initialCandidates = r.localIceQueue.slice();
+        r.localIceQueue = [];
+        return JSON.stringify({
+          ok: true,
+          answer: { type: answer.type, sdp: answer.sdp },
+          candidates: initialCandidates,
+        });
+      } catch (err) {
+        window.__lcRtcHangup();
+        return JSON.stringify({
+          ok: false,
+          error: (err && err.message) ? String(err.message) : 'Could not answer voice call.',
+        });
+      }
+    };
+
+    window.__lcRtcApplyRemoteAnswer = async function (answerJson) {
+      try {
+        var r = window.__lcRtc;
+        if (!r.pc) return false;
+        if (r.pc.currentRemoteDescription) return true;
+        var answerObj = JSON.parse(answerJson || '{}');
+        if (!answerObj || !answerObj.sdp) return false;
+        await r.pc.setRemoteDescription(new RTCSessionDescription(answerObj));
+        if (r.pendingRemoteIce.length > 0) {
+          var queued = r.pendingRemoteIce.slice();
+          r.pendingRemoteIce = [];
+          for (var i = 0; i < queued.length; i++) {
+            try {
+              await r.pc.addIceCandidate(new RTCIceCandidate(queued[i]));
+            } catch (_) {}
+          }
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    };
+
+    window.__lcRtcAddRemoteIce = async function (candidatesJson) {
+      try {
+        var r = window.__lcRtc;
+        if (!r.pc) return 0;
+        var list = JSON.parse(candidatesJson || '[]');
+        if (!Array.isArray(list)) return 0;
+        var added = 0;
+        for (var i = 0; i < list.length; i++) {
+          var c = list[i];
+          if (!c || !c.candidate) continue;
+          var key = String(c.candidate) + '|' + String(c.sdpMid || '') + '|' + String(c.sdpMLineIndex);
+          if (r.seenRemoteIce[key]) continue;
+          r.seenRemoteIce[key] = true;
+          if (!r.pc.remoteDescription) {
+            r.pendingRemoteIce.push(c);
+          } else {
+            try {
+              await r.pc.addIceCandidate(new RTCIceCandidate(c));
+              added++;
+            } catch (_) {}
+          }
+        }
+        return added;
+      } catch (_) {
+        return 0;
+      }
+    };
+
+    window.__lcRtcDrainLocalIce = function () {
+      try {
+        var r = window.__lcRtc;
+        if (!r.localIceQueue || r.localIceQueue.length === 0) return '[]';
+        var batch = r.localIceQueue.slice();
+        r.localIceQueue = [];
+        return JSON.stringify(batch);
+      } catch (_) {
+        return '[]';
+      }
+    };
+
+    window.__lcRtcSetMuted = function (muted) {
+      try {
+        var r = window.__lcRtc;
+        r.muted = !!muted;
+        if (r.localStream) {
+          r.localStream.getAudioTracks().forEach(function (track) {
+            track.enabled = !r.muted;
+          });
+        }
+        return r.muted;
+      } catch (_) {
+        return false;
+      }
+    };
+
+    window.__lcRtcGetState = function () {
+      try {
+        var r = window.__lcRtc;
+        return JSON.stringify({
+          connectionState: r.pc ? (r.pc.connectionState || 'new') : 'closed',
+          iceConnectionState: r.pc ? (r.pc.iceConnectionState || 'new') : 'closed',
+          muted: !!r.muted,
+          hasRemoteAudio: !!r.hasRemoteAudio,
+        });
+      } catch (_) {
+        return JSON.stringify({
+          connectionState: 'closed',
+          iceConnectionState: 'closed',
+          muted: false,
+          hasRemoteAudio: false,
+        });
+      }
+    };
+
     // Real live browser Service Worker + Cache API inspection (zero hardcoded labels)
     window.__lcGetPwaCacheStatus = async function () {
       try {

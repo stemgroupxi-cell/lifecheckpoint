@@ -1203,6 +1203,149 @@ class AuthProvider extends ChangeNotifier {
     return (ok: false, error: res.error ?? 'Backend unavailable');
   }
 
+  Future<({bool ok, Map<String, dynamic>? call, int pushSent, String? error})>
+      startAdminVoiceCall({
+    required String householdId,
+    required Map<String, dynamic> offer,
+    List<Map<String, dynamic>> candidates = const [],
+    String? callerName,
+    String? adminCode,
+  }) async {
+    if (!hasCloudEndpoint) {
+      return (
+        ok: false,
+        call: null,
+        pushSent: 0,
+        error: 'Cloud server unavailable while offline.',
+      );
+    }
+    final res = await _api.request(
+      'POST',
+      '/admin/calls',
+      token: _token,
+      headers: (adminCode != null && adminCode.trim().isNotEmpty)
+          ? {'x-admin-code': adminCode.trim()}
+          : null,
+      body: {
+        'householdId': householdId,
+        'offer': offer,
+        if (candidates.isNotEmpty) 'candidates': candidates,
+        if (callerName != null && callerName.trim().isNotEmpty)
+          'callerName': callerName.trim(),
+      },
+    );
+    if (res.ok && res.data?['call'] is Map) {
+      return (
+        ok: true,
+        call: Map<String, dynamic>.from(res.data!['call'] as Map),
+        pushSent: ((res.data?['pushSent'] ?? 0) as num).toInt(),
+        error: null,
+      );
+    }
+    return (
+      ok: false,
+      call: null,
+      pushSent: 0,
+      error: res.error ?? 'Could not initiate in-app voice call.',
+    );
+  }
+
+  Future<Map<String, dynamic>?> fetchIncomingVoiceCall() async {
+    if (!isAuthenticated || isAdmin || !hasCloudEndpoint) return null;
+    final res = await _api.request('GET', '/calls/incoming', token: _token);
+    if (res.ok && res.data?['call'] is Map) {
+      return Map<String, dynamic>.from(res.data!['call'] as Map);
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> fetchVoiceCall(
+    String callId, {
+    String? adminCode,
+  }) async {
+    if (!hasCloudEndpoint || callId.trim().isEmpty) return null;
+    final res = await _api.request(
+      'GET',
+      '/calls/$callId',
+      token: _token,
+      headers: (adminCode != null && adminCode.trim().isNotEmpty)
+          ? {'x-admin-code': adminCode.trim()}
+          : null,
+    );
+    if (res.ok && res.data?['call'] is Map) {
+      return Map<String, dynamic>.from(res.data!['call'] as Map);
+    }
+    return null;
+  }
+
+  Future<({bool ok, Map<String, dynamic>? call, String? error})>
+      answerVoiceCall({
+    required String callId,
+    required Map<String, dynamic> answer,
+    List<Map<String, dynamic>> candidates = const [],
+  }) async {
+    if (!isAuthenticated || !hasCloudEndpoint) {
+      return (ok: false, call: null, error: 'Sign in required to answer call.');
+    }
+    final res = await _api.request(
+      'POST',
+      '/calls/$callId/answer',
+      token: _token,
+      body: {
+        'answer': answer,
+        if (candidates.isNotEmpty) 'candidates': candidates,
+      },
+    );
+    if (res.ok && res.data?['call'] is Map) {
+      return (
+        ok: true,
+        call: Map<String, dynamic>.from(res.data!['call'] as Map),
+        error: null,
+      );
+    }
+    return (
+      ok: false,
+      call: null,
+      error: res.error ?? 'Could not connect voice call.',
+    );
+  }
+
+  Future<bool> sendVoiceCallIce({
+    required String callId,
+    required List<Map<String, dynamic>> candidates,
+    String? adminCode,
+  }) async {
+    if (!hasCloudEndpoint || candidates.isEmpty) return false;
+    final res = await _api.request(
+      'POST',
+      '/calls/$callId/ice',
+      token: _token,
+      headers: (adminCode != null && adminCode.trim().isNotEmpty)
+          ? {'x-admin-code': adminCode.trim()}
+          : null,
+      body: {'candidates': candidates},
+    );
+    return res.ok;
+  }
+
+  Future<bool> endVoiceCall(
+    String callId, {
+    String reason = 'ended',
+    String? adminCode,
+  }) async {
+    if (!hasCloudEndpoint || callId.trim().isEmpty) return false;
+    final res = await _api.request(
+      'POST',
+      '/calls/$callId/end',
+      token: _token,
+      headers: (adminCode != null && adminCode.trim().isNotEmpty)
+          ? {'x-admin-code': adminCode.trim()}
+          : null,
+      body: {'reason': reason},
+    );
+    return res.ok;
+  }
+
   Future<void> _applyAuthPayload(Map<String, dynamic> data) async {
     _sessionExpired = false;
     _token = data['token']?.toString();
