@@ -1857,6 +1857,7 @@ test('In-app WebRTC voice call signaling enforces RBAC/household isolation, exch
   });
   assert.equal(startRes.status, 201);
   assert.equal(startRes.json.call.status, 'ringing');
+  assert.ok(startRes.json.call.offer.sdp.endsWith('\r\n'));
   assert.equal(startRes.json.call.callerCandidates.length, 1);
   assert.equal(startRes.json.pushSent, 1);
   assert.ok(pushed[0].payload.title.includes('Incoming Manila DRRMO Voice Call'));

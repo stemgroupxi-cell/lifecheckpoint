@@ -997,6 +997,15 @@
       });
     };
 
+    window.__lcRtcNormalizeSdp = function (rawSdp) {
+      var cleaned = String(rawSdp || '')
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+        .trim();
+      if (!cleaned) return '';
+      return cleaned.replace(/\n/g, '\r\n') + '\r\n';
+    };
+
     window.__lcRtcStartCaller = async function () {
       try {
         if (!window.__lcRtcSupported()) {
@@ -1012,9 +1021,12 @@
         var r = window.__lcRtc;
         var initialCandidates = r.localIceQueue.slice();
         r.localIceQueue = [];
+        var finalOfferSdp = window.__lcRtcNormalizeSdp(
+          (pc.localDescription && pc.localDescription.sdp) || offer.sdp
+        );
         return JSON.stringify({
           ok: true,
-          offer: { type: offer.type, sdp: offer.sdp },
+          offer: { type: 'offer', sdp: finalOfferSdp },
           candidates: initialCandidates,
         });
       } catch (err) {
@@ -1036,20 +1048,26 @@
         }
         window.__lcStopRingtone();
         var offerObj = JSON.parse(offerJson || '{}');
-        if (!offerObj || !offerObj.sdp) {
+        var normalizedOfferSdp = window.__lcRtcNormalizeSdp(offerObj && offerObj.sdp);
+        if (!normalizedOfferSdp) {
           return JSON.stringify({ ok: false, error: 'Invalid call offer.' });
         }
         var pc = await window.__lcRtcCreatePeer();
-        await pc.setRemoteDescription(new RTCSessionDescription(offerObj));
+        await pc.setRemoteDescription(
+          new RTCSessionDescription({ type: 'offer', sdp: normalizedOfferSdp })
+        );
         var answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         await window.__lcRtcWaitInitialIce(pc, 900);
         var r = window.__lcRtc;
         var initialCandidates = r.localIceQueue.slice();
         r.localIceQueue = [];
+        var finalAnswerSdp = window.__lcRtcNormalizeSdp(
+          (pc.localDescription && pc.localDescription.sdp) || answer.sdp
+        );
         return JSON.stringify({
           ok: true,
-          answer: { type: answer.type, sdp: answer.sdp },
+          answer: { type: 'answer', sdp: finalAnswerSdp },
           candidates: initialCandidates,
         });
       } catch (err) {
@@ -1067,8 +1085,11 @@
         if (!r.pc) return false;
         if (r.pc.currentRemoteDescription) return true;
         var answerObj = JSON.parse(answerJson || '{}');
-        if (!answerObj || !answerObj.sdp) return false;
-        await r.pc.setRemoteDescription(new RTCSessionDescription(answerObj));
+        var normalizedAnswerSdp = window.__lcRtcNormalizeSdp(answerObj && answerObj.sdp);
+        if (!normalizedAnswerSdp) return false;
+        await r.pc.setRemoteDescription(
+          new RTCSessionDescription({ type: 'answer', sdp: normalizedAnswerSdp })
+        );
         if (r.pendingRemoteIce.length > 0) {
           var queued = r.pendingRemoteIce.slice();
           r.pendingRemoteIce = [];

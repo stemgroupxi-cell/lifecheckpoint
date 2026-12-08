@@ -73,10 +73,13 @@ function parseRtcSdp(
 ): RtcSessionDescriptionData | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  const sdp = typeof obj.sdp === 'string' ? obj.sdp.trim() : '';
+  const rawSdp = typeof obj.sdp === 'string' ? obj.sdp : '';
+  const cleaned = rawSdp.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
   const type =
     typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : expectedType;
-  if (!sdp || sdp.length > 32_768 || type !== expectedType) return null;
+  if (!cleaned || cleaned.length > 32_768 || type !== expectedType) return null;
+  // RFC 4566 / Chromium WebRTC strictly require every SDP line—including the final line—to end with CRLF (\r\n).
+  const sdp = `${cleaned.replace(/\n/g, '\r\n')}\r\n`;
   return { type: expectedType, sdp };
 }
 
