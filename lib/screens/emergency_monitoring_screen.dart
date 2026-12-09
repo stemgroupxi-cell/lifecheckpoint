@@ -104,7 +104,7 @@ class EmergencyMonitoringScreen extends StatelessWidget {
         child: ResponsiveContainer(
           maxWidth: 960,
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
             children: [
               // 1. Clean Top Status Banner
               Container(
@@ -602,6 +602,10 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                                 backgroundColor: AppTheme.safeGreen,
                                 foregroundColor: Colors.white,
                                 minimumSize: const Size(0, 48),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
                               ),
                               icon: const Icon(
                                 Icons.check_circle_rounded,
@@ -609,6 +613,7 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                               ),
                               label: Text(
                                 isFil ? 'Ligtas Kami' : "I'm Safe",
+                                textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -646,10 +651,15 @@ class EmergencyMonitoringScreen extends StatelessWidget {
                                   color: AppTheme.dangerRed.withAlpha(160),
                                 ),
                                 minimumSize: const Size(0, 48),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
                               ),
                               icon: const Icon(Icons.emergency_rounded, size: 20),
                               label: Text(
                                 isFil ? 'Kailangan ng Tulong' : 'Need Help',
+                                textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                 ),

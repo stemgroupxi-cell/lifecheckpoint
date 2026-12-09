@@ -856,11 +856,16 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
 
             const SizedBox(height: 10),
             Padding(
-              padding: const EdgeInsets.only(left: 50, right: 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Wrap(
+              padding: const EdgeInsets.only(left: 44, right: 6),
+              child: SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Wrap(
                       spacing: 6,
                       runSpacing: 6,
                       crossAxisAlignment: WrapCrossAlignment.center,
@@ -941,57 +946,57 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                         ],
                       ],
                     ),
-                  ),
-                  // Compact inline stepper
-                  Container(
-                    decoration: BoxDecoration(
-                      color: isDark ? AppTheme.darkElevated : AppTheme.surfaceBg,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color:
-                            isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          constraints:
-                              const BoxConstraints(minWidth: 36, minHeight: 36),
-                          padding: EdgeInsets.zero,
-                          icon: const Icon(Icons.remove_rounded, size: 18),
-                          color: subtleText,
-                          onPressed: item.quantity > 0
-                              ? () =>
-                                  kit.updateQuantity(item.id, item.quantity - 1)
-                              : null,
+                    // Compact inline stepper
+                    Container(
+                      decoration: BoxDecoration(
+                        color: isDark ? AppTheme.darkElevated : AppTheme.surfaceBg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color:
+                              isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
                         ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Text(
-                            '${item.quantity}/${item.targetQuantity}',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                              color: titleColor,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            constraints:
+                                const BoxConstraints(minWidth: 36, minHeight: 36),
+                            padding: EdgeInsets.zero,
+                            icon: const Icon(Icons.remove_rounded, size: 18),
+                            color: subtleText,
+                            onPressed: item.quantity > 0
+                                ? () =>
+                                    kit.updateQuantity(item.id, item.quantity - 1)
+                                : null,
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            child: Text(
+                              '${item.quantity}/${item.targetQuantity}',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: titleColor,
+                              ),
                             ),
                           ),
-                        ),
-                        IconButton(
-                          constraints:
-                              const BoxConstraints(minWidth: 36, minHeight: 36),
-                          padding: EdgeInsets.zero,
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          color: isDark
-                              ? Colors.lightBlue.shade200
-                              : AppTheme.primaryNavy,
-                          onPressed: () =>
-                              kit.updateQuantity(item.id, item.quantity + 1),
-                        ),
-                      ],
+                          IconButton(
+                            constraints:
+                                const BoxConstraints(minWidth: 36, minHeight: 36),
+                            padding: EdgeInsets.zero,
+                            icon: const Icon(Icons.add_rounded, size: 18),
+                            color: isDark
+                                ? Colors.lightBlue.shade200
+                                : AppTheme.primaryNavy,
+                            onPressed: () =>
+                                kit.updateQuantity(item.id, item.quantity + 1),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ],

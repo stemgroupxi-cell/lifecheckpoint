@@ -1493,11 +1493,16 @@ class HomeDashboardScreen extends StatelessWidget {
                     backgroundColor: AppTheme.safeGreen,
                     foregroundColor: Colors.white,
                     minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
                   icon: const Icon(Icons.check_circle_rounded, size: 18),
-                  label: Text(
-                    isFil ? 'Ligtas Kami' : "I'm Safe",
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      isFil ? 'Ligtas Kami' : "I'm Safe",
+                      maxLines: 1,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
                   onPressed: () async {
                     if (!emergency.hasLiveGps && !emergency.isLocating) {
@@ -1641,6 +1646,7 @@ class HomeDashboardScreen extends StatelessWidget {
           ? defaultDigits.substring(0, 11)
           : defaultDigits,
     );
+    final dialogScrollCtrl = ScrollController();
     String? phoneError;
     int? selectedPreset;
 
@@ -1678,6 +1684,7 @@ class HomeDashboardScreen extends StatelessWidget {
                 isFil ? 'Magpadala ng Need Help Alert?' : 'Send Need Help Alert?',
               ),
               content: SingleChildScrollView(
+                controller: dialogScrollCtrl,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1803,10 +1810,11 @@ class HomeDashboardScreen extends StatelessWidget {
                       },
                       decoration: InputDecoration(
                         labelText: isFil
-                            ? 'Mobile Number (11 digits, Opsyonal)'
-                            : 'Mobile Number (11 digits, Optional)',
+                            ? 'Mobile (11 digits, Opsyonal)'
+                            : 'Mobile (11 digits, Optional)',
                         hintText: '09171234567',
                         errorText: phoneError,
+                        errorMaxLines: 2,
                       ),
                     ),
                   ],
@@ -1832,6 +1840,15 @@ class HomeDashboardScreen extends StatelessWidget {
                             ? 'Maglagay ng 11-digit PH mobile na nagsisimula sa 09 (hal. 09171234567).'
                             : 'Enter an 11-digit PH mobile starting with 09 (e.g. 09171234567).',
                       );
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (dialogScrollCtrl.hasClients) {
+                          dialogScrollCtrl.animateTo(
+                            dialogScrollCtrl.position.maxScrollExtent,
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOut,
+                          );
+                        }
+                      });
                       return;
                     }
                     final lat = em.userLat;
@@ -1888,6 +1905,7 @@ class HomeDashboardScreen extends StatelessWidget {
       Future.delayed(const Duration(milliseconds: 350), () {
         noteCtrl.dispose();
         phoneCtrl.dispose();
+        dialogScrollCtrl.dispose();
       });
     });
   }

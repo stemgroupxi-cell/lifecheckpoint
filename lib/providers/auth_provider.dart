@@ -9,6 +9,7 @@ import '../utils/pwa_bridge.dart';
 class AuthProvider extends ChangeNotifier {
   static const String _sessionKey = 'lifecheckpoint_auth_session_v1';
   static const String _apiUrlKey = 'lifecheckpoint_api_url_v1';
+  static const String _adminSnapshotKey = 'lifecheckpoint_admin_snapshot_v1';
 
   final ApiClient _api = ApiClient();
   final OfflineSyncQueue _queue = OfflineSyncQueue();
@@ -25,6 +26,7 @@ class AuthProvider extends ChangeNotifier {
   String _customServerUrl = '';
 
   bool _isSyncing = false;
+  bool _syncAgainAfterCurrent = false;
   bool _sessionExpired = false;
   DateTime? _lastSyncedAt;
   String? _lastSyncError;
@@ -209,10 +211,26 @@ class AuthProvider extends ChangeNotifier {
       return (ok: false, error: res.error ?? 'Sign in failed.');
     }
 
-    await _clearAccountMutations();
+    final incomingUser = res.data!['user'] as Map<String, dynamic>?;
+    final nextUserId = incomingUser?['id']?.toString();
+    final nextEmail = incomingUser?['email']?.toString().trim().toLowerCase();
+    final isSameAccountReauth = (_userId != null &&
+            nextUserId != null &&
+            _userId == nextUserId) ||
+        (_email != null &&
+            nextEmail != null &&
+            _email!.trim().toLowerCase() == nextEmail);
+    final preserveOfflineQueue = isSameAccountReauth && _queue.length > 0;
+
+    if (!preserveOfflineQueue) {
+      await _clearAccountMutations();
+    }
     await _applyAuthPayload(res.data!);
     if (!isAdmin) {
-      await syncNow(pushLocalKitFirst: false, replaceLocalFromCloud: true);
+      await syncNow(
+        pushLocalKitFirst: false,
+        replaceLocalFromCloud: !preserveOfflineQueue,
+      );
     }
     return (ok: true, error: null);
   }
@@ -260,6 +278,7 @@ class AuthProvider extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_sessionKey);
+      await prefs.remove(_adminSnapshotKey);
     } catch (_) {}
     if (_onLoggedOut != null) {
       await _onLoggedOut!();
@@ -305,7 +324,10 @@ class AuthProvider extends ChangeNotifier {
     bool pushLocalKitFirst = true,
     bool replaceLocalFromCloud = false,
   }) async {
-    if (_isSyncing) return (ok: true, error: null);
+    if (_isSyncing) {
+      _syncAgainAfterCurrent = true;
+      return (ok: true, error: null);
+    }
     if (isAdmin) return (ok: true, error: null);
     if (!hasCloudEndpoint) {
       return (ok: false, error: 'No cloud server URL configured.');
@@ -378,10 +400,17 @@ class AuthProvider extends ChangeNotifier {
 
       _isSyncing = false;
       notifyListeners();
+      if (_syncAgainAfterCurrent) {
+        _syncAgainAfterCurrent = false;
+        if (_queue.length > 0 && isDeviceOnline() && !_sessionExpired) {
+          return syncNow(pushLocalKitFirst: false);
+        }
+      }
       return (ok: true, error: null);
     } catch (e) {
       _lastSyncError = e.toString();
       _isSyncing = false;
+      _syncAgainAfterCurrent = false;
       notifyListeners();
       return (ok: false, error: _lastSyncError);
     }
@@ -401,7 +430,11 @@ class AuthProvider extends ChangeNotifier {
         break;
       case 'delete_kit':
         final id = (m.payload['id'] ?? '').toString();
-        res = await _api.request('DELETE', '/kit/$id', token: _token);
+        res = await _api.request(
+          'DELETE',
+          '/kit/${Uri.encodeComponent(id)}',
+          token: _token,
+        );
         break;
       case 'save_plan':
         res = await _api.request('PUT', '/plan', token: _token, body: m.payload);
@@ -436,6 +469,15 @@ class AuthProvider extends ChangeNotifier {
     if (res.statusCode == 401) {
       // Preserve queued mutations safely until the user re-authenticates
       return (sent: false, networkError: false, authError: true);
+    }
+    if (res.statusCode == 429) {
+      // Duplicate identical SOS within 15s was already received — drop safely;
+      // preserve all other rate-limited mutations so they retry later.
+      final msg = (res.error ?? '').toLowerCase();
+      if (m.type == 'add_checkin' && msg.contains('already received')) {
+        return (sent: true, networkError: false, authError: false);
+      }
+      return (sent: false, networkError: true, authError: false);
     }
     if (res.isNetworkError || res.statusCode >= 500) {
       return (sent: false, networkError: true, authError: false);

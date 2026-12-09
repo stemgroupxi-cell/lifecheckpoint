@@ -149,6 +149,14 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
             note:
                 'No answer after 60s. Resident may be offline — try Cellular Call or Rescue Update.',
           );
+        } else if (!widget.isCaller &&
+            _phase == _CallPhase.incoming &&
+            _ringSeconds >= 65) {
+          _finishCall(
+            reason: 'missed',
+            finalPhase: _CallPhase.ended,
+            note: 'Incoming call timed out.',
+          );
         }
       }
     });
@@ -215,6 +223,14 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
 
     if (!mounted) {
       rtcHangup();
+      final createdId = (startRes.call?['id'] ?? '').toString().trim();
+      if (startRes.ok && createdId.isNotEmpty) {
+        _auth.endVoiceCall(
+          createdId,
+          reason: 'ended',
+          adminCode: widget.adminCode,
+        );
+      }
       return;
     }
 
@@ -569,7 +585,7 @@ class _VoiceCallDialogState extends State<VoiceCallDialog> {
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 380),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,

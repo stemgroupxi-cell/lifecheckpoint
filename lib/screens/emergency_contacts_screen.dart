@@ -770,11 +770,15 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
                           : AppTheme.primaryNavy,
                       foregroundColor: Colors.white,
                       minimumSize: const Size(0, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                     ),
-                    icon: const Icon(Icons.call_rounded, size: 18),
-                    label: Text(
-                      'Call ${contact.phoneNumber}',
-                      overflow: TextOverflow.ellipsis,
+                    icon: const Icon(Icons.call_rounded, size: 17),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Call ${contact.phoneNumber}',
+                        maxLines: 1,
+                      ),
                     ),
                     onPressed: () => ActionFeedback.callWithFeedback(
                       context,

@@ -2039,3 +2039,81 @@ test('Simultaneous multi-resident registrations on shared Wi-Fi handle concurren
   assert.equal(membersRes.status, 200);
   assert.equal(membersRes.json.members.length, 6);
 });
+
+test('v79 hardening: shared-Wi-Fi 50-user login burst, per-account brute-force lockout, coordinate bounds, and join rate-limit', async () => {
+  const store = new InMemoryStore();
+  const schoolIp = { 'x-forwarded-for': '203.0.113.55' };
+
+  // Register 50 distinct visitors behind one school Wi-Fi IP and sign all 50 in concurrently
+  const creds = [];
+  for (let i = 0; i < 50; i++) {
+    const email = `launch.visitor.${i}@manila.ph`;
+    const password = 'Password123';
+    const reg = await callApi(store, '/auth/register', {
+      method: 'POST',
+      headers: schoolIp,
+      body: {
+        email,
+        password,
+        fullName: `Visitor ${i + 1}`,
+        phoneNumber: `0917666${String(1000 + i)}`,
+      },
+    });
+    assert.equal(reg.status, 201);
+    creds.push({ email, password, token: reg.json.token });
+  }
+
+  const loginBurst = await Promise.all(
+    creds.map((c) =>
+      callApi(store, '/auth/login', {
+        method: 'POST',
+        headers: schoolIp,
+        body: { email: c.email, password: c.password },
+      }),
+    ),
+  );
+  for (const r of loginBurst) {
+    assert.equal(r.status, 200);
+  }
+
+  // Per-account brute-force protection still triggers 429 on 16th attempt for a single email
+  let got429 = false;
+  for (let i = 0; i < 16; i++) {
+    const bad = await callApi(store, '/auth/login', {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '203.0.113.99' },
+      body: { email: creds[0].email, password: 'WrongPassword9' },
+    });
+    if (bad.status === 429) got429 = true;
+  }
+  assert.equal(got429, true);
+
+  // Check-in rejects invalid contactPhone script/letters (400) and nulls out-of-range lat/lng
+  const badPhoneCheckin = await callApi(store, '/checkins', {
+    method: 'POST',
+    token: creds[0].token,
+    body: { status: 'NEED ASSISTANCE', note: 'Test', contactPhone: '<script>alert(1)</script>' },
+  });
+  assert.equal(badPhoneCheckin.status, 400);
+
+  const badCoordCheckin = await callApi(store, '/checkins', {
+    method: 'POST',
+    token: creds[0].token,
+    body: { status: 'SAFE', note: 'Safe', latitude: 9999, longitude: -500 },
+  });
+  assert.equal(badCoordCheckin.status, 201);
+  assert.equal(badCoordCheckin.json.checkin.latitude, null);
+  assert.equal(badCoordCheckin.json.checkin.longitude, null);
+
+  // /households/join enforces 20/15m rate limit per user
+  let joinRateLimited = false;
+  for (let i = 0; i < 22; i++) {
+    const j = await callApi(store, '/households/join', {
+      method: 'POST',
+      token: creds[1].token,
+      body: { inviteCode: 'ZZZZZZ' },
+    });
+    if (j.status === 429) joinRateLimited = true;
+  }
+  assert.equal(joinRateLimited, true);
+});

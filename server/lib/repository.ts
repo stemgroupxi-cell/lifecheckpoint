@@ -1367,7 +1367,10 @@ export class PostgresStore implements DataStore {
                 COUNT(*) FILTER (
                   WHERE is_packed = TRUE
                     AND quantity >= target_quantity
-                    AND (expiration_date IS NULL OR expiration_date::date >= CURRENT_DATE)
+                    AND (
+                      expiration_date IS NULL
+                      OR (expiration_date AT TIME ZONE 'Asia/Manila')::date >= (NOW() AT TIME ZONE 'Asia/Manila')::date
+                    )
                 )::int AS packed_count,
                 COALESCE(SUM(
                   CASE
@@ -1378,7 +1381,8 @@ export class PostgresStore implements DataStore {
                 ), 0)::double precision AS total_weight,
                 COALESCE(SUM(
                   CASE
-                    WHEN expiration_date IS NOT NULL AND expiration_date::date < CURRENT_DATE THEN 0.0
+                    WHEN expiration_date IS NOT NULL
+                      AND (expiration_date AT TIME ZONE 'Asia/Manila')::date < (NOW() AT TIME ZONE 'Asia/Manila')::date THEN 0.0
                     WHEN is_packed = TRUE AND quantity >= target_quantity THEN (
                       CASE
                         WHEN category_index IN (0, 1) THEN 3.0
@@ -2737,10 +2741,15 @@ export class InMemoryStore implements DataStore {
       .map((h) => {
         const itemsMap = this.kitByHousehold.get(h.id) ?? new Map<string, KitItemRecord>();
         const activeItems = [...itemsMap.values()].filter((i) => !i.deleted);
-        const todayStart = new Date();
-        todayStart.setHours(0, 0, 0, 0);
-        const isExpiredItem = (i: KitItemRecord) =>
-          Boolean(i.expirationDate && new Date(i.expirationDate) < todayStart);
+        const manilaDayKey = (d: Date) =>
+          new Date(d.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const todayManila = manilaDayKey(new Date());
+        const isExpiredItem = (i: KitItemRecord) => {
+          if (!i.expirationDate) return false;
+          const exp = new Date(i.expirationDate);
+          if (Number.isNaN(exp.getTime())) return false;
+          return manilaDayKey(exp) < todayManila;
+        };
         const weightOf = (cat: number) =>
           cat === 0 || cat === 1 ? 3 : cat === 2 || cat === 3 || cat === 6 ? 2 : 1;
 
@@ -2847,8 +2856,8 @@ export class InMemoryStore implements DataStore {
         databaseConnected: true,
         dbLatencyMs: 1,
         pgVersion: 'in-memory',
-        rlsEnabledTables: 13,
-        totalTables: 13,
+        rlsEnabledTables: 14,
+        totalTables: 14,
         pushSubscribersCount: this.pushSubscriptions.size,
         rateLimitActive: true,
         auditLogCount: this.auditLogs.length,

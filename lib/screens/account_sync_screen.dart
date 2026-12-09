@@ -1105,6 +1105,8 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                       ),
                       Text(
                         auth.email ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 13.5, color: subtleText),
                       ),
                       if (!auth.isAdmin) ...[
@@ -1491,6 +1493,12 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                  ),
                   icon: const Icon(
                     Icons.logout_rounded,
                     color: AppTheme.dangerRed,
@@ -1499,6 +1507,7 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                     isFil
                         ? 'Mag-sign Out (Ligtas ang Data sa Cloud)'
                         : 'Sign Out (Cloud Backup Stays Safe)',
+                    textAlign: TextAlign.center,
                     style: const TextStyle(color: AppTheme.dangerRed),
                   ),
                   onPressed: () => auth.logout(),

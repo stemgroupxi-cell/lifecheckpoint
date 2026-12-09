@@ -1041,24 +1041,30 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                 ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      isFil
-                          ? 'Mga Malapit na Lugar (${centers.length})'
-                          : 'Nearby Manila Places (${centers.length})',
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w800,
-                        color: headingColor,
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        isFil
+                            ? 'Mga Malapit na Lugar (${centers.length})'
+                            : 'Nearby Manila Places (${centers.length})',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: headingColor,
+                        ),
                       ),
-                    ),
-                    Text(
-                      isFil ? 'Pinakamalapit muna' : 'Nearest first',
-                      style: TextStyle(fontSize: 12, color: subtleText),
-                    ),
-                  ],
+                      Text(
+                        isFil ? 'Pinakamalapit muna' : 'Nearest first',
+                        style: TextStyle(fontSize: 12, color: subtleText),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               Padding(
@@ -2507,30 +2513,32 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
               _buildOccupancyStrip(center, isDark, isFil, compact: true),
             ],
             const SizedBox(height: 10),
-            Row(
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
               children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.teal.shade700,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(0, 38),
-                    ),
-                    icon: const Icon(Icons.directions_rounded, size: 16),
-                    label: Text(
-                      isFil ? 'Direksyon' : 'Directions',
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    onPressed: () => ActionFeedback.openMapWithFeedback(
-                      context,
-                      emergency,
-                      center.latitude,
-                      center.longitude,
-                      center.name,
-                    ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.teal.shade700,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(0, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  icon: const Icon(Icons.directions_rounded, size: 16),
+                  label: Text(
+                    isFil ? 'Direksyon' : 'Directions',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  onPressed: () => ActionFeedback.openMapWithFeedback(
+                    context,
+                    emergency,
+                    center.latitude,
+                    center.longitude,
+                    center.name,
                   ),
                 ),
-                const SizedBox(width: 6),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 38),
@@ -2539,6 +2547,8 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                   icon: const Icon(Icons.call_rounded, size: 16),
                   label: Text(
                     isFil ? 'Tawag' : 'Call',
+                    maxLines: 1,
+                    softWrap: false,
                     style: const TextStyle(fontSize: 12.5),
                   ),
                   onPressed: () => ActionFeedback.callWithFeedback(
@@ -2548,7 +2558,6 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                     center.contactPerson,
                   ),
                 ),
-                const SizedBox(width: 6),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
                     minimumSize: const Size(0, 38),
@@ -2557,6 +2566,8 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
                   icon: const Icon(Icons.share_rounded, size: 16),
                   label: Text(
                     isFil ? 'Ibahagi' : 'Share',
+                    maxLines: 1,
+                    softWrap: false,
                     style: const TextStyle(fontSize: 12.5),
                   ),
                   onPressed: () => _shareShelterPin(context, center, isFil),
@@ -2663,91 +2674,101 @@ class _EvacuationMapScreenState extends State<EvacuationMapScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: facilityAccent.withAlpha(isDark ? 45 : 20),
-                      borderRadius: BorderRadius.circular(7),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Icon(
-                          facilityIcon,
-                          size: 13,
-                          color: isDark ? Colors.white : facilityAccent,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          typeLabel,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: isDark ? Colors.white : facilityAccent,
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: facilityAccent.withAlpha(isDark ? 45 : 20),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                facilityIcon,
+                                size: 13,
+                                color: isDark ? Colors.white : facilityAccent,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                typeLabel,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: isDark ? Colors.white : facilityAccent,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
+                        if (isFamilySaved)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.warningAmber
+                                  .withAlpha(isDark ? 55 : 26),
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                            child: Text(
+                              isFil ? 'Pamilya' : 'Family Saved',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: isDark
+                                    ? Colors.amber.shade200
+                                    : const Color(0xFFB45309),
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        if (isNearest)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: facilityAccent,
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                            child: Text(
+                              isFil ? 'Pinakamalapit' : 'Nearest',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
                       ],
                     ),
-                  ),
-                  if (isFamilySaved) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.warningAmber.withAlpha(isDark ? 55 : 26),
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: Text(
-                        isFil ? 'Pamilya' : 'Family Saved',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: isDark
-                              ? Colors.amber.shade200
-                              : const Color(0xFFB45309),
-                          fontWeight: FontWeight.w800,
-                        ),
+                    Text(
+                      '${distKm.toStringAsFixed(1)} km • $cardinal',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: isDark ? Colors.tealAccent : Colors.teal.shade800,
                       ),
                     ),
                   ],
-                  if (isNearest) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: facilityAccent,
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: Text(
-                        isFil ? 'Pinakamalapit' : 'Nearest',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                  const Spacer(),
-                  Text(
-                    '${distKm.toStringAsFixed(1)} km • $cardinal',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: isDark ? Colors.tealAccent : Colors.teal.shade800,
-                    ),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 10),
               Row(

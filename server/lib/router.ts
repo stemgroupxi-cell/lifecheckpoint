@@ -76,6 +76,29 @@ function isValidPhoneNumber(phone: string): boolean {
   return /^09\d{9}$/.test(phone);
 }
 
+function isValidCheckinContactPhone(phone: string): boolean {
+  return /^[0-9+\-()\s]{3,24}$/.test(phone);
+}
+
+function parseCoord(raw: unknown, min: number, max: number): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+  if (raw < min || raw > max) return null;
+  return raw;
+}
+
+async function createHouseholdWithRetry(store: DataStore, displayName: string) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      return await store.createHousehold(displayName, generateInviteCode(6));
+    } catch (err) {
+      if (!isUniqueViolationError(err) || attempt === 3) {
+        throw err;
+      }
+    }
+  }
+  return null;
+}
+
 const DEFAULT_RTC_ICE_SERVERS: Array<Record<string, unknown>> = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
@@ -806,20 +829,8 @@ export async function handleApiRequest(
       let createdNewHousehold = false;
       if (!household) {
         const hhDisplayName = householdName || `${fullName.split(' ')[0]}'s Household`;
-        for (let attempt = 0; attempt < 4; attempt++) {
-          try {
-            household = await store.createHousehold(
-              hhDisplayName,
-              generateInviteCode(6),
-            );
-            createdNewHousehold = true;
-            break;
-          } catch (err) {
-            if (!isUniqueViolationError(err) || attempt === 3) {
-              throw err;
-            }
-          }
-        }
+        household = await createHouseholdWithRetry(store, hhDisplayName);
+        if (household) createdNewHousehold = true;
       }
       if (!household) {
         return json({ error: 'Could not initialize household. Please try again.' }, 503);
@@ -904,21 +915,22 @@ export async function handleApiRequest(
     }
 
     if (method === 'POST' && path === '/auth/login') {
+      const body = await parseJsonBody(req);
+      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      // Validate format BEFORE spending shared-Wi-Fi IP quota so typos never lock out a classroom
+      if (!isValidEmail(email) || !password || password.length > 128) {
+        return json({ error: 'Email and password are required.' }, 400);
+      }
+
       const ip = getClientIp(req);
       const ipLimited = await checkRateLimitOrReject(
         store,
         `login:${ip}`,
-        40,
+        180,
         15 * 60 * 1000,
       );
       if (ipLimited) return ipLimited;
-
-      const body = await parseJsonBody(req);
-      const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-      const password = typeof body.password === 'string' ? body.password : '';
-      if (!isValidEmail(email) || !password || password.length > 128) {
-        return json({ error: 'Email and password are required.' }, 400);
-      }
 
       const emailLimited = await checkRateLimitOrReject(
         store,
@@ -935,10 +947,13 @@ export async function handleApiRequest(
 
       let household = await store.getHouseholdById(user.householdId);
       if (!household) {
-        household = await store.createHousehold(
+        household = await createHouseholdWithRetry(
+          store,
           `${user.fullName.split(' ')[0]}'s Household`,
-          generateInviteCode(6),
         );
+        if (!household) {
+          return json({ error: 'Could not initialize household. Please try again.' }, 503);
+        }
         await store.updateUserHousehold(user.id, household.id);
       }
 
@@ -1299,6 +1314,14 @@ export async function handleApiRequest(
       const claims = await getActiveSession(req, store);
       if (!claims) return json({ error: 'Unauthorized' }, 401);
 
+      const joinLimited = await checkRateLimitOrReject(
+        store,
+        `join:${claims.sub}`,
+        20,
+        15 * 60 * 1000,
+      );
+      if (joinLimited) return joinLimited;
+
       const body = await parseJsonBody(req);
       const inviteCode =
         typeof body.inviteCode === 'string'
@@ -1451,10 +1474,13 @@ export async function handleApiRequest(
         );
       }
 
-      const freshHousehold = await store.createHousehold(
+      const freshHousehold = await createHouseholdWithRetry(
+        store,
         `${claims.fullName.split(' ')[0]}'s Household`,
-        generateInviteCode(6),
       );
+      if (!freshHousehold) {
+        return json({ error: 'Could not initialize new household. Please try again.' }, 503);
+      }
       await store.updateUserHousehold(claims.sub, freshHousehold.id);
       const token = signJwt(
         {
@@ -1609,6 +1635,9 @@ export async function handleApiRequest(
           ? body.contactPhone.trim().slice(0, 40)
           : '';
       if (!status) return json({ error: 'status is required.' }, 400);
+      if (contactPhone.length > 0 && !isValidCheckinContactPhone(contactPhone)) {
+        return json({ error: 'Provide a valid contact phone number.' }, 400);
+      }
 
       // Duplicate burst guard: block identical status repeats within 15s (status changes like SOS -> SAFE always pass)
       const upperStatus = status.toUpperCase();
@@ -1645,8 +1674,8 @@ export async function handleApiRequest(
         status,
         note,
         contactPhone,
-        latitude: typeof body.latitude === 'number' ? body.latitude : null,
-        longitude: typeof body.longitude === 'number' ? body.longitude : null,
+        latitude: parseCoord(body.latitude, -90, 90),
+        longitude: parseCoord(body.longitude, -180, 180),
       });
 
       // Dispatch high-urgency Web Push alerts to household relatives & DRRM admins on distress/evacuation check-ins
@@ -1742,8 +1771,8 @@ export async function handleApiRequest(
           typeof body.city === 'string' && body.city.trim()
             ? body.city.trim().slice(0, 60)
             : 'Manila',
-        latitude: typeof body.latitude === 'number' ? body.latitude : 14.5822,
-        longitude: typeof body.longitude === 'number' ? body.longitude : 120.9882,
+        latitude: parseCoord(body.latitude, -90, 90) ?? 14.5822,
+        longitude: parseCoord(body.longitude, -180, 180) ?? 120.9882,
         contactPerson:
           typeof body.contactPerson === 'string' && body.contactPerson.trim()
             ? body.contactPerson.trim().slice(0, 100)
@@ -1821,34 +1850,30 @@ export async function handleApiRequest(
             : undefined,
         name:
           typeof body.name === 'string' && body.name.trim()
-            ? body.name.trim()
+            ? body.name.trim().slice(0, 140)
             : undefined,
         address:
           typeof body.address === 'string' && body.address.trim()
-            ? body.address.trim()
+            ? body.address.trim().slice(0, 240)
             : undefined,
         city:
           typeof body.city === 'string' && body.city.trim()
-            ? body.city.trim()
+            ? body.city.trim().slice(0, 60)
             : undefined,
-        latitude:
-          typeof body.latitude === 'number' && Number.isFinite(body.latitude)
-            ? body.latitude
-            : undefined,
-        longitude:
-          typeof body.longitude === 'number' && Number.isFinite(body.longitude)
-            ? body.longitude
-            : undefined,
+        latitude: parseCoord(body.latitude, -90, 90) ?? undefined,
+        longitude: parseCoord(body.longitude, -180, 180) ?? undefined,
         contactPerson:
           typeof body.contactPerson === 'string'
-            ? body.contactPerson.trim()
+            ? body.contactPerson.trim().slice(0, 100)
             : undefined,
         contactNumber:
           typeof body.contactNumber === 'string'
-            ? body.contactNumber.trim()
+            ? body.contactNumber.trim().slice(0, 60)
             : undefined,
         facilities:
-          typeof body.facilities === 'string' ? body.facilities.trim() : undefined,
+          typeof body.facilities === 'string'
+            ? body.facilities.trim().slice(0, 300)
+            : undefined,
       });
 
       if (!updated) return json({ error: 'Shelter not found.' }, 404);
@@ -1981,7 +2006,7 @@ export async function handleApiRequest(
       const limited = await checkRateLimitOrReject(
         store,
         `push_sub:${ip}`,
-        30,
+        150,
         15 * 60 * 1000,
       );
       if (limited) return limited;
@@ -2461,26 +2486,26 @@ export async function handleApiRequest(
       const shelter: EvacuationCenterRecord = {
         id:
           typeof body.id === 'string' && body.id.trim()
-            ? body.id.trim()
+            ? body.id.trim().slice(0, 80)
             : `official_${Date.now()}`,
-        name,
+        name: name.slice(0, 140),
         address:
           typeof body.address === 'string' && body.address.trim()
-            ? body.address.trim()
+            ? body.address.trim().slice(0, 240)
             : 'City of Manila',
         city:
           typeof body.city === 'string' && body.city.trim()
-            ? body.city.trim()
+            ? body.city.trim().slice(0, 60)
             : 'Manila',
-        latitude: typeof body.latitude === 'number' ? body.latitude : 14.5822,
-        longitude: typeof body.longitude === 'number' ? body.longitude : 120.9882,
+        latitude: parseCoord(body.latitude, -90, 90) ?? 14.5822,
+        longitude: parseCoord(body.longitude, -180, 180) ?? 120.9882,
         contactPerson:
           typeof body.contactPerson === 'string' && body.contactPerson.trim()
-            ? body.contactPerson.trim()
+            ? body.contactPerson.trim().slice(0, 100)
             : 'Manila DRRMO',
         contactNumber:
           typeof body.contactNumber === 'string' && body.contactNumber.trim()
-            ? body.contactNumber.trim()
+            ? body.contactNumber.trim().slice(0, 60)
             : '(02) 8568-6909',
         capacityPeople:
           typeof body.capacityPeople === 'number' && Number.isFinite(body.capacityPeople)
@@ -2493,7 +2518,7 @@ export async function handleApiRequest(
         isOpen: typeof body.isOpen === 'boolean' ? body.isOpen : true,
         facilities:
           typeof body.facilities === 'string' && body.facilities.trim()
-            ? body.facilities.trim()
+            ? body.facilities.trim().slice(0, 300)
             : 'Official Emergency Evacuation Center',
         isOfficial: true,
       };
@@ -2840,7 +2865,7 @@ export async function handleApiRequest(
       try {
         const hhSubs = await store.getHouseholdPushSubscriptions(household.id);
         if (hhSubs.length > 0) {
-          const sender = options.sendWebPush ?? sendWebPushNotification;
+          const sender = opts?.sendWebPush ?? sendWebPushNotification;
           const pushRes = await dispatchWebPushBatches(
             hhSubs,
             {
