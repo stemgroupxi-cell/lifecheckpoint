@@ -26,6 +26,7 @@ import type {
   RespondentRole,
   RtcIceCandidateData,
   RtcSessionDescriptionData,
+  UserRecord,
   UserRole,
 } from './types.js';
 import {
@@ -61,6 +62,14 @@ function isValidEmail(email: string): boolean {
 
 function normalizePhoneNumber(raw: unknown): string {
   return typeof raw === 'string' ? raw.trim().slice(0, 40) : '';
+}
+
+function isUniqueViolationError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const rec = err as Record<string, unknown>;
+  if (rec.code === '23505') return true;
+  const msg = typeof rec.message === 'string' ? rec.message.toLowerCase() : '';
+  return msg.includes('duplicate key') || msg.includes('unique constraint');
 }
 
 function isValidPhoneNumber(phone: string): boolean {
@@ -725,15 +734,6 @@ export async function handleApiRequest(
     }
 
     if (method === 'POST' && path === '/auth/register') {
-      const ip = getClientIp(req);
-      const limited = await checkRateLimitOrReject(
-        store,
-        `register:${ip}`,
-        40,
-        60 * 60 * 1000,
-      );
-      if (limited) return limited;
-
       const body = await parseJsonBody(req);
       const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
       const password = typeof body.password === 'string' ? body.password : '';
@@ -749,6 +749,7 @@ export async function handleApiRequest(
       const adminCode =
         typeof body.adminCode === 'string' ? body.adminCode.trim() : '';
 
+      // Validate input BEFORE spending the shared-Wi-Fi IP rate limit so typos never block classmates
       if (!isValidEmail(email) || !isStrongPassword(password) || !fullName) {
         return json(
           {
@@ -767,6 +768,15 @@ export async function handleApiRequest(
           400,
         );
       }
+
+      const ip = getClientIp(req);
+      const limited = await checkRateLimitOrReject(
+        store,
+        `register:${ip}`,
+        120,
+        60 * 60 * 1000,
+      );
+      if (limited) return limited;
 
       const existing = await store.getUserByEmail(email);
       if (existing) {
@@ -792,23 +802,50 @@ export async function handleApiRequest(
       if (inviteCode && !household) {
         return json({ error: 'Household invite code not found.' }, 404);
       }
+
+      let createdNewHousehold = false;
       if (!household) {
-        household = await store.createHousehold(
-          householdName || `${fullName.split(' ')[0]}'s Household`,
-          generateInviteCode(6),
-        );
+        const hhDisplayName = householdName || `${fullName.split(' ')[0]}'s Household`;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          try {
+            household = await store.createHousehold(
+              hhDisplayName,
+              generateInviteCode(6),
+            );
+            createdNewHousehold = true;
+            break;
+          } catch (err) {
+            if (!isUniqueViolationError(err) || attempt === 3) {
+              throw err;
+            }
+          }
+        }
+      }
+      if (!household) {
+        return json({ error: 'Could not initialize household. Please try again.' }, 503);
       }
 
-      const user = await store.createUser({
-        email,
-        passwordHash: hashPassword(password),
-        fullName,
-        phoneNumber,
-        role,
-        householdId: household.id,
-      });
+      let user: UserRecord;
+      try {
+        user = await store.createUser({
+          email,
+          passwordHash: hashPassword(password),
+          fullName,
+          phoneNumber,
+          role,
+          householdId: household.id,
+        });
+      } catch (err) {
+        if (createdNewHousehold) {
+          await store.deleteHouseholdIfEmpty(household.id).catch(() => {});
+        }
+        if (isUniqueViolationError(err)) {
+          return json({ error: 'An account with this email already exists.' }, 409);
+        }
+        throw err;
+      }
 
-      if (role === 'household' && phoneNumber.length > 0) {
+      if (createdNewHousehold && role === 'household' && phoneNumber.length > 0) {
         const existingContacts = Array.isArray(household.plan?.personalContacts)
           ? household.plan.personalContacts
           : [];

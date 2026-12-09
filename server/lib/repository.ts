@@ -73,6 +73,7 @@ export interface DataStore {
   ): Promise<{ deleted: boolean; householdDeleted: boolean }>;
 
   createHousehold(name: string, inviteCode: string): Promise<HouseholdRecord>;
+  deleteHouseholdIfEmpty(householdId: string): Promise<boolean>;
   getHouseholdById(id: string): Promise<HouseholdRecord | null>;
   getHouseholdByInviteCode(code: string): Promise<HouseholdRecord | null>;
   getHouseholdMembers(householdId: string): Promise<HouseholdMemberInfo[]>;
@@ -680,6 +681,19 @@ export class PostgresStore implements DataStore {
       RETURNING *
     `;
     return mapHouseholdRow(rows[0]);
+  }
+
+  async deleteHouseholdIfEmpty(householdId: string): Promise<boolean> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      DELETE FROM households h
+      WHERE h.id = ${householdId}
+        AND NOT EXISTS (
+          SELECT 1 FROM users u WHERE u.household_id = h.id
+        )
+      RETURNING h.id
+    `;
+    return rows.length > 0;
   }
 
   async getHouseholdById(id: string): Promise<HouseholdRecord | null> {
@@ -2144,9 +2158,19 @@ export class InMemoryStore implements DataStore {
     role: UserRole;
     householdId: string;
   }): Promise<UserRecord> {
+    const normalizedEmail = input.email.trim().toLowerCase();
+    for (const existing of this.users.values()) {
+      if (existing.email.toLowerCase() === normalizedEmail) {
+        const dupErr = Object.assign(
+          new Error('duplicate key value violates unique constraint "users_email_key"'),
+          { code: '23505', constraint_name: 'users_email_key' },
+        );
+        throw dupErr;
+      }
+    }
     const user: UserRecord = {
       id: randomUUID(),
-      email: input.email.trim().toLowerCase(),
+      email: normalizedEmail,
       passwordHash: input.passwordHash,
       fullName: input.fullName.trim(),
       phoneNumber: (input.phoneNumber ?? '').trim().slice(0, 40),
@@ -2250,11 +2274,21 @@ export class InMemoryStore implements DataStore {
   }
 
   async createHousehold(name: string, inviteCode: string): Promise<HouseholdRecord> {
+    const upperCode = inviteCode.toUpperCase();
+    for (const existing of this.households.values()) {
+      if (existing.inviteCode.toUpperCase() === upperCode) {
+        const dupErr = Object.assign(
+          new Error('duplicate key value violates unique constraint "households_invite_code_key"'),
+          { code: '23505', constraint_name: 'households_invite_code_key' },
+        );
+        throw dupErr;
+      }
+    }
     const now = new Date().toISOString();
     const household: HouseholdRecord = {
       id: randomUUID(),
       name: name.trim() || 'My Household',
-      inviteCode: inviteCode.toUpperCase(),
+      inviteCode: upperCode,
       profile: { ...DEFAULT_HOUSEHOLD_PROFILE },
       expiryAlertDays: 30,
       plan: { householdName: name.trim() || 'My Household' },
@@ -2263,6 +2297,14 @@ export class InMemoryStore implements DataStore {
     };
     this.households.set(household.id, household);
     return household;
+  }
+
+  async deleteHouseholdIfEmpty(householdId: string): Promise<boolean> {
+    const hasUsers = [...this.users.values()].some(
+      (u) => u.householdId === householdId,
+    );
+    if (hasUsers) return false;
+    return this.households.delete(householdId);
   }
 
   async getHouseholdById(id: string): Promise<HouseholdRecord | null> {

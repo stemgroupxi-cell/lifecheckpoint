@@ -1949,3 +1949,93 @@ test('In-app WebRTC voice call signaling enforces RBAC/household isolation, exch
   assert.ok(authIce.json.iceServers.some((s) => String(s.urls).startsWith('stun:')));
   assert.equal(typeof authIce.json.hasTurn, 'boolean');
 });
+
+test('Simultaneous multi-resident registrations on shared Wi-Fi handle concurrency, duplicate email races, and shared invite codes cleanly', async () => {
+  const store = new InMemoryStore();
+  const sharedWifi = { 'x-forwarded-for': '198.51.100.77' };
+
+  // 1. 20 distinct residents registering at the exact same time from the same school Wi-Fi IP
+  const burstResults = await Promise.all(
+    Array.from({ length: 20 }, (_, i) =>
+      callApi(store, '/auth/register', {
+        method: 'POST',
+        headers: sharedWifi,
+        body: {
+          email: `resident.burst.${i}@manila.ph`,
+          password: 'Password123',
+          fullName: `Resident ${i + 1}`,
+          phoneNumber: `0917555${String(1000 + i)}`,
+          householdName: `Manila Family ${i + 1}`,
+        },
+      }),
+    ),
+  );
+
+  for (const res of burstResults) {
+    assert.equal(res.status, 201);
+    assert.ok(res.json.token);
+  }
+  const uniqueUserIds = new Set(burstResults.map((r) => r.json.user.id));
+  const uniqueHouseholdIds = new Set(burstResults.map((r) => r.json.household.id));
+  const uniqueInviteCodes = new Set(burstResults.map((r) => r.json.household.inviteCode));
+  assert.equal(uniqueUserIds.size, 20);
+  assert.equal(uniqueHouseholdIds.size, 20);
+  assert.equal(uniqueInviteCodes.size, 20);
+
+  // 2. 5 simultaneous duplicate-email requests race cleanly: exactly 1 succeeds (201), 4 return 409 (zero 500s)
+  const dupRace = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      callApi(store, '/auth/register', {
+        method: 'POST',
+        headers: sharedWifi,
+        body: {
+          email: 'race.doubletap@manila.ph',
+          password: 'Password123',
+          fullName: 'Double Tap Resident',
+          phoneNumber: '09179998877',
+          householdName: 'Double Tap Household',
+        },
+      }),
+    ),
+  );
+  const createdCount = dupRace.filter((r) => r.status === 201).length;
+  const conflictCount = dupRace.filter((r) => r.status === 409).length;
+  const serverErrCount = dupRace.filter((r) => r.status >= 500).length;
+  assert.equal(createdCount, 1);
+  assert.equal(conflictCount, 4);
+  assert.equal(serverErrCount, 0);
+
+  // Verify no orphaned empty households were left behind by the 4 aborted race attempts
+  const overviewAfterRace = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+  });
+  assert.equal(overviewAfterRace.json.counts.households, 21);
+
+  // 3. 5 family relatives joining the same invite code at the exact same millisecond
+  const targetCode = burstResults[0].json.household.inviteCode;
+  const targetHouseholdId = burstResults[0].json.household.id;
+  const joinBurst = await Promise.all(
+    Array.from({ length: 5 }, (_, i) =>
+      callApi(store, '/auth/register', {
+        method: 'POST',
+        headers: sharedWifi,
+        body: {
+          email: `relative.${i}@manila.ph`,
+          password: 'Password123',
+          fullName: `Relative ${i + 1}`,
+          phoneNumber: `0918444${String(2000 + i)}`,
+          inviteCode: targetCode,
+        },
+      }),
+    ),
+  );
+  for (const r of joinBurst) {
+    assert.equal(r.status, 201);
+    assert.equal(r.json.household.id, targetHouseholdId);
+  }
+  const membersRes = await callApi(store, '/households/members', {
+    token: burstResults[0].json.token,
+  });
+  assert.equal(membersRes.status, 200);
+  assert.equal(membersRes.json.members.length, 6);
+});
