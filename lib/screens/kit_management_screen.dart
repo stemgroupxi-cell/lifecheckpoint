@@ -24,6 +24,7 @@ class KitManagementScreen extends StatefulWidget {
 
 class _KitManagementScreenState extends State<KitManagementScreen> {
   final TextEditingController _searchController = TextEditingController();
+  bool _showFilters = false;
 
   @override
   void dispose() {
@@ -63,6 +64,9 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
     final expiringCount = kit.expiringSoonItemsCount;
     final expiryAlertCount = expiredCount + expiringCount;
     final items = kit.filteredItems;
+    final hasActiveFilters = kit.searchQuery.trim().isNotEmpty ||
+        kit.selectedCategory != null ||
+        kit.sortOrder != KitSortOrder.urgentFirst;
 
     return Scaffold(
       appBar: AppBar(
@@ -71,17 +75,9 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
           IconButton(
             icon: const Icon(Icons.shopping_cart_outlined),
             tooltip: isFil
-                ? 'Kopyahin ang Listahan ng Bibilhin'
-                : 'Copy Shopping / Missing List',
+                ? 'Listahan ng Bibilhin (₱)'
+                : 'Budget Shopping List (₱)',
             onPressed: () => _showShoppingListSheet(context, kit, isDark, isFil),
-          ),
-          IconButton(
-            icon: const Icon(Icons.tune_rounded),
-            tooltip: isFil
-                ? 'I-customize para sa Pamilya'
-                : 'Customize for My Family',
-            onPressed: () =>
-                _showSmartRecommenderDialog(context, kit, isDark, isFil),
           ),
           IconButton(
             icon: expiryAlertCount > 0
@@ -91,7 +87,9 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                     child: const Icon(Icons.notifications_outlined),
                   )
                 : const Icon(Icons.notifications_outlined),
-            tooltip: s.replacementAlerts,
+            tooltip: isFil
+                ? 'Paalala, Eat & Rotate at LGU Support'
+                : "Alerts, Eat & Rotate & LGU Support",
             onPressed: () {
               Navigator.push(
                 context,
@@ -99,169 +97,267 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
               );
             },
           ),
-          IconButton(
-            icon: const Icon(Icons.restart_alt_rounded),
-            tooltip: isFil ? 'I-reset sa Standard' : 'Reset Default List',
-            onPressed: () => _showResetDialog(context, kit, isFil),
+          PopupMenuButton<String>(
+            tooltip: isFil ? 'Iba pang Opsyon' : 'More Options',
+            onSelected: (val) {
+              if (val == 'customize') {
+                _showSmartRecommenderDialog(context, kit, isDark, isFil);
+              } else if (val == 'reset') {
+                _showResetDialog(context, kit, isFil);
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem<String>(
+                value: 'customize',
+                child: Row(
+                  children: [
+                    const Icon(Icons.tune_rounded, size: 18),
+                    const SizedBox(width: 8),
+                    Text(
+                      isFil
+                          ? 'Pamilya at Budget Tier'
+                          : 'Family Size & Budget Tier',
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'reset',
+                child: Row(
+                  children: [
+                    const Icon(Icons.restart_alt_rounded, size: 18),
+                    const SizedBox(width: 8),
+                    Text(
+                      isFil
+                          ? 'I-reset o Demo Kit'
+                          : 'Reset / Load Demo Kit',
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
       body: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          // Smoothly scrollable Header: Progress, Expiry Banner, Search, Filters & Sort
+          // Streamlined, clutter-free Header so Item #1 appears immediately on mobile
           SliverToBoxAdapter(
             child: Container(
               color: isDark ? AppTheme.darkCard : Colors.white,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
               child: ResponsiveContainer(
                 maxWidth: 960,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Progress summary + Family size pill
+                    // Row 1: Compact Progress Bar
                     Row(
                       children: [
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                isFil
-                                    ? '${kit.packedItemsCount} sa ${kit.totalItemsCount} handa (${kit.readinessPercentage.toStringAsFixed(0)}%)'
-                                    : '${kit.packedItemsCount} of ${kit.totalItemsCount} packed (${kit.readinessPercentage.toStringAsFixed(0)}%)',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w800,
-                                  color: headingColor,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(99),
-                                child: LinearProgressIndicator(
-                                  value: (kit.readinessPercentage / 100)
-                                      .clamp(0.0, 1.0),
-                                  minHeight: 7,
-                                  backgroundColor: isDark
-                                      ? AppTheme.darkElevated
-                                      : AppTheme.lightBorder,
-                                  color: kit.readinessPercentage >= 85
-                                      ? AppTheme.safeGreen
-                                      : (kit.readinessPercentage >= 50
-                                          ? AppTheme.warningAmber
-                                          : AppTheme.dangerRed),
-                                ),
-                              ),
-                            ],
+                          child: Text(
+                            isFil
+                                ? '${kit.packedItemsCount} sa ${kit.totalItemsCount} handa (${kit.readinessPercentage.toStringAsFixed(0)}%)'
+                                : '${kit.packedItemsCount} of ${kit.totalItemsCount} packed (${kit.readinessPercentage.toStringAsFixed(0)}%)',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: headingColor,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 40),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 8,
-                            ),
-                            foregroundColor: accentTone,
-                            side: BorderSide(
-                              color: accentTone.withAlpha(110),
-                            ),
+                        Text(
+                          kit.estimatedRemainingCostPhp > 0
+                              ? (isFil
+                                  ? '~${KitBudgetCatalog.formatPhp(kit.estimatedRemainingCostPhp)} kulang'
+                                  : '~${KitBudgetCatalog.formatPhp(kit.estimatedRemainingCostPhp)} left')
+                              : (isFil ? 'Kumpleto!' : 'Stocked!'),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: isDark
+                                ? Colors.green.shade200
+                                : AppTheme.safeGreen,
                           ),
-                          icon: const Icon(Icons.groups_outlined, size: 18),
-                          label: Text(
-                            isFil
-                                ? '${kit.householdProfile.totalPeople} • ${kit.budgetTier.shortBadge(true)}'
-                                : '${kit.householdProfile.totalPeople}p • ${kit.budgetTier.shortBadge(false)}',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          onPressed: () => _showSmartRecommenderDialog(
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: LinearProgressIndicator(
+                        value: (kit.readinessPercentage / 100).clamp(0.0, 1.0),
+                        minHeight: 7,
+                        backgroundColor: isDark
+                            ? AppTheme.darkElevated
+                            : AppTheme.lightBorder,
+                        color: kit.readinessPercentage >= 85
+                            ? AppTheme.safeGreen
+                            : (kit.readinessPercentage >= 50
+                                ? AppTheme.warningAmber
+                                : AppTheme.dangerRed),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Row 2: Two clear context pills — Budget Tier (1-tap edit) + What's Next / LGU Support
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        InkWell(
+                          borderRadius: BorderRadius.circular(99),
+                          onTap: () => _showSmartRecommenderDialog(
                             context,
                             kit,
                             isDark,
                             isFil,
                           ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.safeGreen
+                                  .withAlpha(isDark ? 36 : 16),
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
+                                color: AppTheme.safeGreen
+                                    .withAlpha(isDark ? 105 : 70),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.account_balance_wallet_outlined,
+                                  size: 15,
+                                  color: isDark
+                                      ? const Color(0xFF4ADE80)
+                                      : AppTheme.safeGreen,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  isFil
+                                      ? '${kit.householdProfile.totalPeople} tao • ${kit.budgetTier.shortBadge(true)}'
+                                      : '${kit.householdProfile.totalPeople}p • ${kit.budgetTier.localizedName(false)}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: isDark
+                                        ? Colors.green.shade100
+                                        : const Color(0xFF065F46),
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(
+                                  Icons.arrow_drop_down_rounded,
+                                  size: 16,
+                                  color: isDark
+                                      ? Colors.green.shade200
+                                      : AppTheme.safeGreen,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(99),
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const NotificationsScreen(),
+                              ),
+                            );
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.primaryAccent
+                                  .withAlpha(isDark ? 42 : 16),
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
+                                color: AppTheme.primaryAccent
+                                    .withAlpha(isDark ? 115 : 70),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 15,
+                                  color: isDark
+                                      ? const Color(0xFF93C5FD)
+                                      : AppTheme.primaryNavy,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  isFil
+                                      ? 'Susunod / LGU Support'
+                                      : "What's Next / LGU",
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: accentTone,
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 15,
+                                  color: accentTone,
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ),
 
-                    // Compact Household Budget Tier & ₱ Restock Strip (1-tap switch)
-                    const SizedBox(height: 8),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => _showSmartRecommenderDialog(
-                        context,
-                        kit,
-                        isDark,
-                        isFil,
-                      ),
-                      child: Container(
+                    // Friendly starter hint only when Go-Bag is brand-new (0 packed)
+                    if (kit.packedItemsCount == 0) ...[
+                      const SizedBox(height: 8),
+                      Container(
                         width: double.infinity,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 8,
+                          horizontal: 10,
+                          vertical: 7,
                         ),
                         decoration: BoxDecoration(
-                          color: AppTheme.safeGreen.withAlpha(isDark ? 34 : 14),
+                          color: isDark
+                              ? AppTheme.darkElevated
+                              : const Color(0xFFF0F9FF),
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: AppTheme.safeGreen.withAlpha(isDark ? 95 : 65),
+                            color: AppTheme.primaryAccent
+                                .withAlpha(isDark ? 90 : 55),
                           ),
                         ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.account_balance_wallet_outlined,
-                              size: 16,
-                              color: isDark
-                                  ? Colors.green.shade200
-                                  : AppTheme.safeGreen,
-                            ),
-                            const SizedBox(width: 7),
-                            Expanded(
-                              child: Text(
-                                kit.estimatedRemainingCostPhp > 0
-                                    ? (isFil
-                                        ? '${kit.budgetTier.localizedName(true)} • Tinatayang kulang: ${KitBudgetCatalog.formatPhp(kit.estimatedRemainingCostPhp)}'
-                                        : '${kit.budgetTier.localizedName(false)} • Est. restock: ${KitBudgetCatalog.formatPhp(kit.estimatedRemainingCostPhp)}')
-                                    : (isFil
-                                        ? '${kit.budgetTier.localizedName(true)} • Kumpleto ang Go-Bag!'
-                                        : '${kit.budgetTier.localizedName(false)} • Kit fully stocked!'),
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: isDark
-                                      ? Colors.green.shade100
-                                      : const Color(0xFF065F46),
-                                ),
-                              ),
-                            ),
-                            Text(
-                              isFil ? 'Palitan' : 'Budget',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: accentTone,
-                              ),
-                            ),
-                            const SizedBox(width: 2),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 16,
-                              color: accentTone,
-                            ),
-                          ],
+                        child: Text(
+                          isFil
+                              ? 'Magsimula nang libre: i-check muna ang gamit na meron ka na sa bahay (damit, ID, flashlight) o i-tap ang I-scan!'
+                              : 'Start free: check off items you already own at home (clothes, IDs, flashlight), or tap Scan!',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: isDark
+                                ? Colors.lightBlue.shade100
+                                : AppTheme.primaryNavy,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
 
                     // Urgent Inline Expiration Alert Strip
                     if (expiryAlertCount > 0) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       _buildExpiryAlertStrip(
                         context: context,
                         expiredCount: expiredCount,
@@ -274,104 +370,268 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
 
                     const SizedBox(height: 10),
 
-                    // Search Field (properly controlled) + Sort Menu
+                    // Row 3: Primary Fast-Input Bar (Scan + Add + Collapsible Filter toggle)
                     Row(
                       children: [
                         Expanded(
-                          child: TextField(
-                            controller: _searchController,
-                            style: const TextStyle(fontSize: 14),
-                            decoration: InputDecoration(
-                              isDense: true,
-                              hintText: isFil
-                                  ? 'Maghanap (tubig, gamot, flashlight)...'
-                                  : 'Search supplies (water, medicine, radio)...',
-                              prefixIcon:
-                                  const Icon(Icons.search_rounded, size: 19),
-                              suffixIcon: kit.searchQuery.isNotEmpty
-                                  ? IconButton(
-                                      icon: const Icon(
-                                        Icons.clear_rounded,
-                                        size: 18,
-                                      ),
-                                      tooltip: 'Clear search',
-                                      onPressed: () => _clearSearch(kit),
-                                    )
-                                  : null,
-                              contentPadding: const EdgeInsets.symmetric(
-                                vertical: 10,
-                                horizontal: 12,
-                              ),
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: isDark
+                                  ? AppTheme.primaryAccent
+                                  : AppTheme.primaryNavy,
+                              foregroundColor: Colors.white,
+                              minimumSize: const Size(0, 42),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 12),
                             ),
-                            onChanged: (val) => kit.setSearchQuery(val),
+                            icon: const Icon(
+                              Icons.qr_code_scanner_rounded,
+                              size: 18,
+                            ),
+                            label: Text(
+                              isFil ? 'I-scan' : 'Scan Item',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            onPressed: () =>
+                                KitBarcodeScannerSheet.show(context),
                           ),
                         ),
                         const SizedBox(width: 8),
-                        PopupMenuButton<KitSortOrder>(
-                          tooltip: isFil ? 'Ayusin ang listahan' : 'Sort items',
-                          onSelected: kit.setSortOrder,
-                          itemBuilder: (_) => KitSortOrder.values
-                              .map(
-                                (order) => PopupMenuItem<KitSortOrder>(
-                                  value: order,
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        kit.sortOrder == order
-                                            ? Icons.check_rounded
-                                            : Icons.sort_rounded,
-                                        size: 17,
-                                        color: kit.sortOrder == order
-                                            ? AppTheme.safeGreen
-                                            : subtleText,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(_sortLabel(order, isFil)),
-                                    ],
-                                  ),
+                        FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 42),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: Text(
+                            isFil ? 'Dagdag' : 'Add',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          onPressed: () => _showAddEditItemDialog(
+                            context,
+                            kit,
+                            isDark,
+                            isFil,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Tooltip(
+                          message: isFil
+                              ? 'Maghanap, Ayusin at Kategorya'
+                              : 'Search, Sort & Category',
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () =>
+                                setState(() => _showFilters = !_showFilters),
+                            child: Container(
+                              height: 42,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                              decoration: BoxDecoration(
+                                color: (_showFilters || hasActiveFilters)
+                                    ? AppTheme.primaryAccent
+                                        .withAlpha(isDark ? 55 : 22)
+                                    : (isDark
+                                        ? AppTheme.darkElevated
+                                        : AppTheme.surfaceBg),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: (_showFilters || hasActiveFilters)
+                                      ? AppTheme.primaryAccent
+                                      : (isDark
+                                          ? AppTheme.darkBorder
+                                          : AppTheme.lightBorder),
                                 ),
-                              )
-                              .toList(),
-                          child: Container(
-                            height: 44,
-                            padding: const EdgeInsets.symmetric(horizontal: 11),
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? AppTheme.darkElevated
-                                  : AppTheme.surfaceBg,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: isDark
-                                    ? AppTheme.darkBorder
-                                    : AppTheme.lightBorder,
                               ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.sort_rounded,
-                                  size: 18,
-                                  color: headingColor,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  isFil ? 'Ayos' : 'Sort',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: headingColor,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _showFilters
+                                        ? Icons.filter_list_off_rounded
+                                        : Icons.search_rounded,
+                                    size: 18,
+                                    color: (_showFilters || hasActiveFilters)
+                                        ? accentTone
+                                        : headingColor,
                                   ),
-                                ),
-                              ],
+                                  if (hasActiveFilters) ...[
+                                    const SizedBox(width: 4),
+                                    Container(
+                                      width: 7,
+                                      height: 7,
+                                      decoration: const BoxDecoration(
+                                        color: AppTheme.primaryAccent,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ],
                     ),
+
+                    // Collapsible Search, Sort & Category Drawer (only shown when user taps Search/Filter)
+                    if (_showFilters || hasActiveFilters) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _searchController,
+                              style: const TextStyle(fontSize: 14),
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: isFil
+                                    ? 'Maghanap (tubig, gamot, flashlight)...'
+                                    : 'Search supplies (water, medicine, radio)...',
+                                prefixIcon:
+                                    const Icon(Icons.search_rounded, size: 19),
+                                suffixIcon: kit.searchQuery.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(
+                                          Icons.clear_rounded,
+                                          size: 18,
+                                        ),
+                                        tooltip: 'Clear search',
+                                        onPressed: () => _clearSearch(kit),
+                                      )
+                                    : null,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                  horizontal: 12,
+                                ),
+                              ),
+                              onChanged: (val) => kit.setSearchQuery(val),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          PopupMenuButton<KitSortOrder>(
+                            tooltip:
+                                isFil ? 'Ayusin ang listahan' : 'Sort items',
+                            onSelected: kit.setSortOrder,
+                            itemBuilder: (_) => KitSortOrder.values
+                                .map(
+                                  (order) => PopupMenuItem<KitSortOrder>(
+                                    value: order,
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          kit.sortOrder == order
+                                              ? Icons.check_rounded
+                                              : Icons.sort_rounded,
+                                          size: 17,
+                                          color: kit.sortOrder == order
+                                              ? AppTheme.safeGreen
+                                              : subtleText,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(_sortLabel(order, isFil)),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                            child: Container(
+                              height: 44,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 11),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? AppTheme.darkElevated
+                                    : AppTheme.surfaceBg,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: isDark
+                                      ? AppTheme.darkBorder
+                                      : AppTheme.lightBorder,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.sort_rounded,
+                                    size: 18,
+                                    color: headingColor,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    isFil ? 'Ayos' : 'Sort',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: headingColor,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        height: 42,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? AppTheme.darkElevated
+                              : AppTheme.surfaceBg,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isDark
+                                ? AppTheme.darkBorder
+                                : AppTheme.lightBorder,
+                          ),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<KitCategory?>(
+                            value: kit.selectedCategory,
+                            isExpanded: true,
+                            dropdownColor:
+                                isDark ? AppTheme.darkCard : Colors.white,
+                            hint: Text(
+                              isFil ? 'Lahat ng Kategorya' : 'All Categories',
+                              style: const TextStyle(fontSize: 13.5),
+                            ),
+                            items: [
+                              DropdownMenuItem<KitCategory?>(
+                                value: null,
+                                child: Text(
+                                  isFil
+                                      ? 'Lahat ng Kategorya'
+                                      : 'All Categories',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13.5),
+                                ),
+                              ),
+                              ...KitCategory.values.map(
+                                (cat) => DropdownMenuItem<KitCategory?>(
+                                  value: cat,
+                                  child: Text(
+                                    s.categoryName(cat),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13.5),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            onChanged: (cat) => kit.setSelectedCategory(cat),
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
 
-                    // Status Filter Chips
+                    // Row 4: Clean Status Filter Chips
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
@@ -395,28 +655,35 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                             onSelected: () =>
                                 kit.setFilterStatus(ItemFilterStatus.missing),
                           ),
-                          const SizedBox(width: 6),
-                          _buildStatusFilterChip(
-                            isDark: isDark,
-                            label:
-                                '${isFil ? 'Malapit' : 'Expiring'} ($expiringCount)',
-                            isSelected: kit.filterStatus ==
-                                ItemFilterStatus.expiringSoon,
-                            selectedColor: AppTheme.warningAmber,
-                            onSelected: () => kit
-                                .setFilterStatus(ItemFilterStatus.expiringSoon),
-                          ),
-                          const SizedBox(width: 6),
-                          _buildStatusFilterChip(
-                            isDark: isDark,
-                            label:
-                                '${isFil ? 'Paso Na' : 'Expired'} ($expiredCount)',
-                            isSelected:
-                                kit.filterStatus == ItemFilterStatus.expired,
-                            selectedColor: AppTheme.dangerRed,
-                            onSelected: () =>
-                                kit.setFilterStatus(ItemFilterStatus.expired),
-                          ),
+                          if (expiringCount > 0 ||
+                              kit.filterStatus ==
+                                  ItemFilterStatus.expiringSoon) ...[
+                            const SizedBox(width: 6),
+                            _buildStatusFilterChip(
+                              isDark: isDark,
+                              label:
+                                  '${isFil ? 'Malapit' : 'Expiring'} ($expiringCount)',
+                              isSelected: kit.filterStatus ==
+                                  ItemFilterStatus.expiringSoon,
+                              selectedColor: AppTheme.warningAmber,
+                              onSelected: () => kit.setFilterStatus(
+                                  ItemFilterStatus.expiringSoon),
+                            ),
+                          ],
+                          if (expiredCount > 0 ||
+                              kit.filterStatus == ItemFilterStatus.expired) ...[
+                            const SizedBox(width: 6),
+                            _buildStatusFilterChip(
+                              isDark: isDark,
+                              label:
+                                  '${isFil ? 'Paso Na' : 'Expired'} ($expiredCount)',
+                              isSelected:
+                                  kit.filterStatus == ItemFilterStatus.expired,
+                              selectedColor: AppTheme.dangerRed,
+                              onSelected: () =>
+                                  kit.setFilterStatus(ItemFilterStatus.expired),
+                            ),
+                          ],
                           const SizedBox(width: 6),
                           _buildStatusFilterChip(
                             isDark: isDark,
@@ -430,127 +697,6 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(height: 8),
-
-                    // Category Dropdown + Quick Scan & Add Buttons (responsive for 360px + Large Text)
-                    LayoutBuilder(
-                      builder: (ctx, constraints) {
-                        final categoryDropdown = Container(
-                          height: 44,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? AppTheme.darkElevated
-                                : AppTheme.surfaceBg,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: isDark
-                                  ? AppTheme.darkBorder
-                                  : AppTheme.lightBorder,
-                            ),
-                          ),
-                          child: DropdownButtonHideUnderline(
-                            child: DropdownButton<KitCategory?>(
-                              value: kit.selectedCategory,
-                              isExpanded: true,
-                              dropdownColor:
-                                  isDark ? AppTheme.darkCard : Colors.white,
-                              hint: Text(
-                                isFil
-                                    ? 'Lahat ng Kategorya'
-                                    : 'All Categories',
-                                style: const TextStyle(fontSize: 13.5),
-                              ),
-                              items: [
-                                DropdownMenuItem<KitCategory?>(
-                                  value: null,
-                                  child: Text(
-                                    isFil
-                                        ? 'Lahat ng Kategorya'
-                                        : 'All Categories',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13.5),
-                                  ),
-                                ),
-                                ...KitCategory.values.map(
-                                  (cat) => DropdownMenuItem<KitCategory?>(
-                                    value: cat,
-                                    child: Text(
-                                      s.categoryName(cat),
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 13.5),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              onChanged: (cat) => kit.setSelectedCategory(cat),
-                            ),
-                          ),
-                        );
-
-                        final scanBtn = FilledButton.tonalIcon(
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 44),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
-                          icon: const Icon(
-                            Icons.qr_code_scanner_rounded,
-                            size: 18,
-                          ),
-                          label: Text(
-                            isFil ? 'I-scan' : 'Scan',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onPressed: () => KitBarcodeScannerSheet.show(context),
-                        );
-
-                        final addBtn = FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 44),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                          ),
-                          icon: const Icon(Icons.add_rounded, size: 19),
-                          label: Text(
-                            isFil ? 'Dagdag' : 'Add',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onPressed: () => _showAddEditItemDialog(
-                            context,
-                            kit,
-                            isDark,
-                            isFil,
-                          ),
-                        );
-
-                        if (constraints.maxWidth < 460) {
-                          return Column(
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(child: scanBtn),
-                                  const SizedBox(width: 8),
-                                  Expanded(child: addBtn),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              categoryDropdown,
-                            ],
-                          );
-                        }
-
-                        return Row(
-                          children: [
-                            Expanded(child: categoryDropdown),
-                            const SizedBox(width: 8),
-                            scanBtn,
-                            const SizedBox(width: 8),
-                            addBtn,
-                          ],
-                        );
-                      },
                     ),
                   ],
                 ),
@@ -959,19 +1105,7 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
               ],
             ),
 
-            if (displayNotes.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Padding(
-                padding: const EdgeInsets.only(left: 50, right: 8),
-                child: Text(
-                  displayNotes,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: subtleText,
-                  ),
-                ),
-              ),
-            ],
+            // Single clean concise guidance line per card (zero duplicate notes + tip walls)
             Builder(
               builder: (_) {
                 final tier = kit.budgetTier;
@@ -981,34 +1115,50 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                   tier,
                   isFil: isFil,
                 );
-                if (item.isComplete && !item.isExpired) {
-                  return const SizedBox.shrink();
-                }
-                return Padding(
-                  padding: const EdgeInsets.only(left: 50, right: 16, top: 6),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.safeGreen.withAlpha(isDark ? 28 : 12),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      tip != null
-                          ? '${KitBudgetCatalog.formatPhp(estCost)} est. • $tip'
-                          : '${isFil ? 'Tinatayang gastos' : 'Est. cost'}: ${KitBudgetCatalog.formatPhp(estCost)}',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: isDark
-                            ? Colors.green.shade200
-                            : const Color(0xFF065F46),
+                if (!item.isComplete || item.isExpired) {
+                  final text = tip != null
+                      ? '${KitBudgetCatalog.formatPhp(estCost)} est. • $tip'
+                      : (displayNotes.isNotEmpty
+                          ? '${KitBudgetCatalog.formatPhp(estCost)} est. • $displayNotes'
+                          : '${isFil ? 'Tinatayang gastos' : 'Est. cost'}: ${KitBudgetCatalog.formatPhp(estCost)}');
+                  return Padding(
+                    padding: const EdgeInsets.only(left: 50, right: 16, top: 6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.safeGreen.withAlpha(isDark ? 28 : 12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        text,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: isDark
+                              ? Colors.green.shade200
+                              : const Color(0xFF065F46),
+                        ),
                       ),
                     ),
-                  ),
-                );
+                  );
+                }
+                if (displayNotes.isNotEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.only(left: 50, right: 12, top: 4),
+                    child: Text(
+                      displayNotes,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: subtleText),
+                    ),
+                  );
+                }
+                return const SizedBox.shrink();
               },
             ),
 
