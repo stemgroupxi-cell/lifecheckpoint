@@ -517,9 +517,11 @@ class KitProvider extends ChangeNotifier {
       idx = _items.indexWhere((e) => e.name.trim().toLowerCase() == needle);
     }
 
+    final int safeAdd = addQty < 1 ? 1 : addQty;
+
     if (idx != -1) {
       final existing = _items[idx];
-      final newQty = existing.quantity + math.max(1, addQty);
+      final int newQty = existing.quantity + safeAdd;
       final shouldRefreshExpiry = shelfLifeDays != null &&
           (existing.expirationDate == null || existing.isExpired);
       final updated = existing.copyWith(
@@ -536,8 +538,8 @@ class KitProvider extends ChangeNotifier {
       return (item: updated, wasExisting: true);
     }
 
-    final qty = math.max(1, addQty);
-    final target = math.max(qty, defaultTarget);
+    final int qty = safeAdd;
+    final int target = defaultTarget > qty ? defaultTarget : qty;
     final created = KitItem(
       id: 'scan_${now.millisecondsSinceEpoch}_${_items.length}',
       name: name.trim(),
