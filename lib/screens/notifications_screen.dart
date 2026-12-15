@@ -9,6 +9,7 @@ import '../providers/settings_provider.dart';
 import '../utils/app_theme.dart';
 import '../utils/notification_helper.dart';
 import '../widgets/responsive_container.dart';
+import '../widgets/whats_next_hub.dart';
 
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
@@ -107,7 +108,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 : 'Copy Restock Shopping List',
             onPressed: () {
               Clipboard.setData(
-                ClipboardData(text: kit.generateRestockSummaryText()),
+                ClipboardData(text: kit.generateRestockSummaryText(isFil: isFil)),
               );
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
@@ -127,6 +128,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
         children: [
+          // Standout "What's Next?" Post-Reminder Action Hub (Eat & Rotate, Budget List, Manila LGU Support)
+          const WhatsNextHubCard(),
+
           // Notification Control Card
           Card(
             child: Padding(
@@ -311,9 +315,20 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   accent: AppTheme.warningAmber,
                   textAccent:
                       isDark ? Colors.amber.shade200 : AppTheme.warningAmber,
-                  actionLabel: isFil ? 'I-update' : 'Update Expiry',
-                  onAction: () =>
-                      _showReplaceDateDialog(context, kit, item, isFil),
+                  actionLabel: isFil ? 'Eat & Rotate' : 'Eat & Rotate',
+                  onAction: () {
+                    kit.consumeAndRotateItem(item.id, shelfLifeDays: 365);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        backgroundColor: AppTheme.safeGreen,
+                        content: Text(
+                          isFil
+                              ? 'Na-rotate ang ${localizedKitItemName(item, true)} (+1 taon shelf life)!'
+                              : '${item.name} rotated! Fresh +1 yr expiry logged.',
+                        ),
+                      ),
+                    );
+                  },
                 )),
 
           const SizedBox(height: 16),

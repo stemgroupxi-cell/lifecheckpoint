@@ -123,14 +123,14 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
             isSynced
                 ? (isOnline
                     ? (isFil
-                        ? 'Nai-save at na-sync sa cloud ang Family Plan!'
-                        : 'Household Emergency Plan saved & synced to cloud!')
+                        ? 'Nai-save at na-sync sa cloud ang Plano sa Paglikas!'
+                        : 'Evacuation Plan saved & synced to cloud!')
                     : (isFil
                         ? 'Nai-save offline! Magsi-sync sa cloud pagbalik ng signal.'
                         : 'Saved offline! Will sync to cloud when signal returns.'))
                 : (isFil
-                    ? 'Nai-save sa device ang Family Plan!'
-                    : 'Household Emergency Plan saved offline!'),
+                    ? 'Nai-save sa device ang Plano sa Paglikas!'
+                    : 'Evacuation Plan saved offline!'),
           ),
           backgroundColor: AppTheme.safeGreen,
         ),
@@ -165,7 +165,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
   void _copyPlanToClipboard() {
     Clipboard.setData(ClipboardData(text: _formatPlanSummary()));
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Emergency Plan copied to clipboard')),
+      const SnackBar(content: Text('Evacuation Plan copied to clipboard')),
     );
   }
 
@@ -374,7 +374,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
 <div class="sheet">
   <div class="banner">
     <div>
-      <h1>${isFil ? 'IN CASE OF EMERGENCY (ICE) — PLANO NG PAMILYA' : 'IN CASE OF EMERGENCY (ICE) — FAMILY EMERGENCY CARD'}</h1>
+      <h1>${isFil ? 'IN CASE OF EMERGENCY (ICE) — PLANO SA PAGLIKAS' : 'IN CASE OF EMERGENCY (ICE) — HOUSEHOLD EVACUATION CARD'}</h1>
       <div class="sub">$household • $address</div>
     </div>
     <div class="badge">City of Manila • LifeCheckpoint</div>
@@ -920,7 +920,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
                 child: Text(
                   isFil
                       ? 'May mga pagbabagong hindi pa naka-save.'
-                      : 'You have unsaved changes to your family plan.',
+                      : 'You have unsaved changes to your evacuation plan.',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
@@ -948,7 +948,7 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
       maxWidth: 860,
       child: ListView(
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
         children: [
           Container(
             padding: const EdgeInsets.all(14),
@@ -1291,8 +1291,8 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
             icon: const Icon(Icons.save),
             label: Text(
               isFil
-                  ? 'I-save ang Plano Offline'
-                  : 'Save Emergency Plan Offline',
+                  ? 'I-save ang Plano sa Paglikas'
+                  : 'Save Evacuation Plan Offline',
             ),
             onPressed: _savePlan,
           ),
@@ -1317,12 +1317,14 @@ class _EmergencyPlanScreenState extends State<EmergencyPlanScreen> {
           context: context,
           builder: (ctx) => AlertDialog(
             title: Text(
-              isFil ? 'Hindi Pa Naka-save ang Plano' : 'Unsaved Family Plan',
+              isFil
+                  ? 'Hindi Pa Naka-save ang Plano'
+                  : 'Unsaved Evacuation Plan',
             ),
             content: Text(
               isFil
-                  ? 'Gusto mo bang i-save muna ang iyong mga pagbabago bago umalis?'
-                  : 'Save your changes to your Family Emergency Plan before leaving?',
+                  ? 'Gusto mo bang i-save muna ang iyong Plano sa Paglikas bago umalis?'
+                  : 'Save your changes to your Evacuation Plan before leaving?',
             ),
             actions: [
               TextButton(

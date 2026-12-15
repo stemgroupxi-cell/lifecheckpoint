@@ -27,7 +27,9 @@ class SafetyHubScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            isFil ? 'Kaligtasan, Hotline at Plano' : 'Safety, Hotlines & Plan',
+            isFil
+                ? 'Kaligtasan, Hotline at Paglikas'
+                : 'Safety, Hotlines & Evac Plan',
           ),
           bottom: TabBar(
             isScrollable: false,
@@ -85,11 +87,11 @@ class SafetyHubScreen extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.family_restroom_rounded, size: 16),
+                    const Icon(Icons.route_rounded, size: 16),
                     const SizedBox(width: 4),
                     Flexible(
                       child: Text(
-                        isFil ? 'Plano' : 'Family Plan',
+                        isFil ? 'Paglikas' : 'Evac Plan',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),

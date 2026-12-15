@@ -1254,6 +1254,183 @@
       }
     };
 
+    // Real Offline Camera Barcode & QR Scanner (native BarcodeDetector + getUserMedia)
+    window.__lcSupportsCameraBarcode = function () {
+      try {
+        return !!(
+          typeof window !== 'undefined' &&
+          'BarcodeDetector' in window &&
+          navigator.mediaDevices &&
+          navigator.mediaDevices.getUserMedia
+        );
+      } catch (_) {
+        return false;
+      }
+    };
+
+    window.__lcScanBarcode = function (titleText, hintText, cancelText) {
+      return new Promise(async function (resolve) {
+        var settled = false;
+        var stream = null;
+        var rafId = 0;
+        var overlay = null;
+        var lastTick = 0;
+
+        function finish(payload) {
+          if (settled) return;
+          settled = true;
+          try { if (rafId) cancelAnimationFrame(rafId); } catch (_) {}
+          try {
+            if (stream) {
+              stream.getTracks().forEach(function (t) { try { t.stop(); } catch (_) {} });
+              stream = null;
+            }
+          } catch (_) {}
+          try {
+            if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+          } catch (_) {}
+          try { window.removeEventListener('keydown', onKeyDown); } catch (_) {}
+          resolve(JSON.stringify(payload));
+        }
+
+        function onKeyDown(ev) {
+          if (ev.key === 'Escape') {
+            finish({ ok: false, code: '', format: '', error: 'cancelled' });
+          }
+        }
+
+        try {
+          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            finish({ ok: false, code: '', format: '', error: 'no_camera' });
+            return;
+          }
+          if (!('BarcodeDetector' in window)) {
+            finish({ ok: false, code: '', format: '', error: 'unsupported_detector' });
+            return;
+          }
+          if (window.__lcStopCameraTorch) window.__lcStopCameraTorch();
+
+          var formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code'];
+          if (window.BarcodeDetector.getSupportedFormats) {
+            try {
+              var supported = await window.BarcodeDetector.getSupportedFormats();
+              var filtered = formats.filter(function (f) { return supported.indexOf(f) !== -1; });
+              if (filtered.length > 0) formats = filtered;
+            } catch (_) {}
+          }
+          var detector = new window.BarcodeDetector({ formats: formats });
+
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+              audio: false,
+            });
+          } catch (camErr) {
+            var name = (camErr && camErr.name) || '';
+            if (name === 'NotAllowedError' || name === 'SecurityError') {
+              finish({ ok: false, code: '', format: '', error: 'permission_denied' });
+            } else {
+              finish({ ok: false, code: '', format: '', error: 'no_camera' });
+            }
+            return;
+          }
+
+          overlay = document.createElement('div');
+          overlay.id = 'lc-barcode-overlay';
+          overlay.style.cssText =
+            'position:fixed;inset:0;z-index:999999;background:rgba(10,16,30,0.96);' +
+            'display:flex;flex-direction:column;align-items:center;justify-content:center;' +
+            'padding:18px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#fff;';
+
+          var header = document.createElement('div');
+          header.style.cssText = 'text-align:center;margin-bottom:14px;max-width:440px;';
+          var hTitle = document.createElement('div');
+          hTitle.textContent = titleText || 'Scan Go-Bag Item Barcode';
+          hTitle.style.cssText = 'font-size:18px;font-weight:800;margin-bottom:4px;';
+          var hSub = document.createElement('div');
+          hSub.textContent = hintText || 'Point rear camera at any grocery or medicine barcode';
+          hSub.style.cssText = 'font-size:13px;color:#cbd5e1;line-height:1.35;';
+          header.appendChild(hTitle);
+          header.appendChild(hSub);
+          overlay.appendChild(header);
+
+          var frameWrap = document.createElement('div');
+          frameWrap.style.cssText =
+            'position:relative;width:min(92vw,420px);aspect-ratio:4/3;border-radius:18px;' +
+            'overflow:hidden;border:2px solid rgba(56,189,248,0.85);background:#000;' +
+            'box-shadow:0 18px 40px rgba(0,0,0,0.55);';
+
+          var video = document.createElement('video');
+          video.setAttribute('playsinline', 'true');
+          video.muted = true;
+          video.autoplay = true;
+          video.srcObject = stream;
+          video.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block;';
+          frameWrap.appendChild(video);
+
+          var reticle = document.createElement('div');
+          reticle.style.cssText =
+            'position:absolute;left:12%;right:12%;top:28%;bottom:28%;' +
+            'border:2.5px solid #22c55e;border-radius:12px;' +
+            'box-shadow:0 0 0 9999px rgba(0,0,0,0.34);pointer-events:none;';
+          var beam = document.createElement('div');
+          beam.style.cssText =
+            'position:absolute;left:6%;right:6%;top:50%;height:2px;background:#ef4444;' +
+            'box-shadow:0 0 10px #ef4444;';
+          reticle.appendChild(beam);
+          frameWrap.appendChild(reticle);
+          overlay.appendChild(frameWrap);
+
+          var btnRow = document.createElement('div');
+          btnRow.style.cssText = 'margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center;';
+          var cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.textContent = cancelText || 'Cancel / Type Manually';
+          cancelBtn.style.cssText =
+            'padding:11px 20px;border-radius:12px;border:1px solid rgba(255,255,255,0.28);' +
+            'background:rgba(255,255,255,0.12);color:#fff;font-size:14px;font-weight:700;cursor:pointer;';
+          cancelBtn.onclick = function () {
+            finish({ ok: false, code: '', format: '', error: 'cancelled' });
+          };
+          btnRow.appendChild(cancelBtn);
+          overlay.appendChild(btnRow);
+
+          document.body.appendChild(overlay);
+          window.addEventListener('keydown', onKeyDown);
+
+          try { await video.play(); } catch (_) {}
+
+          function scanLoop(ts) {
+            if (settled) return;
+            if (ts - lastTick >= 180 && video.readyState >= 2) {
+              lastTick = ts;
+              detector.detect(video).then(function (codes) {
+                if (settled) return;
+                if (codes && codes.length > 0 && codes[0].rawValue) {
+                  try { if (window.__lcPlayAlertChime) window.__lcPlayAlertChime(false); } catch (_) {}
+                  finish({
+                    ok: true,
+                    code: String(codes[0].rawValue).trim(),
+                    format: String(codes[0].format || ''),
+                    error: '',
+                  });
+                  return;
+                }
+                rafId = requestAnimationFrame(scanLoop);
+              }).catch(function () {
+                if (!settled) rafId = requestAnimationFrame(scanLoop);
+              });
+            } else {
+              rafId = requestAnimationFrame(scanLoop);
+            }
+          }
+          rafId = requestAnimationFrame(scanLoop);
+        } catch (err) {
+          finish({ ok: false, code: '', format: '', error: 'scan_failed' });
+        }
+      });
+    };
+
     // Real live browser Service Worker + Cache API inspection (zero hardcoded labels)
     window.__lcGetPwaCacheStatus = async function () {
       try {

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../data/kit_budget_catalog.dart';
 import '../models/emergency_contact.dart';
 import '../models/evacuation_center.dart';
 import '../models/kit_item.dart';
@@ -17,6 +18,7 @@ import '../utils/app_strings.dart';
 import '../utils/app_theme.dart';
 import '../utils/pwa_bridge.dart';
 import '../widgets/advisory_banner.dart';
+import '../widgets/kit_barcode_scanner_sheet.dart';
 import '../widgets/responsive_container.dart';
 import 'account_sync_screen.dart';
 import 'admin_dashboard_screen.dart';
@@ -593,14 +595,17 @@ class HomeDashboardScreen extends StatelessWidget {
                         color: Colors.white,
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        isFil
-                            ? 'Kit para sa $totalMembers miyembro'
-                            : 'Kit for $totalMembers ${totalMembers == 1 ? 'person' : 'people'}',
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
+                      Flexible(
+                        child: Text(
+                          isFil
+                              ? 'Kit ($totalMembers tao • ${kit.budgetTier.shortBadge(true)} • ${KitBudgetCatalog.formatPhp(kit.estimatedRemainingCostPhp)})'
+                              : 'Kit ($totalMembers • ${kit.budgetTier.shortBadge(false)} • ${KitBudgetCatalog.formatPhp(kit.estimatedRemainingCostPhp)} left)',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ],
@@ -762,25 +767,51 @@ class HomeDashboardScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: AppTheme.primaryNavy,
-                        minimumSize: const Size(0, 42),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 10,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: AppTheme.primaryNavy,
+                            minimumSize: const Size(0, 40),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 9,
+                            ),
+                          ),
+                          icon: const Icon(Icons.backpack_outlined, size: 17),
+                          label: Text(
+                            isFil ? 'Go-Bag' : 'Update Go-Bag',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          onPressed: () {
+                            kit.setFilterStatus(ItemFilterStatus.all);
+                            onNavigateTab(1);
+                          },
                         ),
-                      ),
-                      icon: const Icon(Icons.backpack_outlined, size: 18),
-                      label: Text(
-                        isFil ? 'Buksan ang Go-Bag' : 'Update Go-Bag',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      onPressed: () {
-                        kit.setFilterStatus(ItemFilterStatus.all);
-                        onNavigateTab(1);
-                      },
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: const BorderSide(color: Colors.white54),
+                            minimumSize: const Size(0, 40),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 13,
+                              vertical: 9,
+                            ),
+                          ),
+                          icon: const Icon(
+                            Icons.qr_code_scanner_rounded,
+                            size: 17,
+                          ),
+                          label: Text(
+                            isFil ? 'I-scan' : 'Scan Item',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          onPressed: () => KitBarcodeScannerSheet.show(context),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -1147,8 +1178,8 @@ class HomeDashboardScreen extends StatelessWidget {
         iconColor: isDark ? Colors.purple.shade200 : const Color(0xFF7C3AED),
         title: s.disasterGuides,
         subtitle: isFil
-            ? 'Bagyo, Baha, Lindol, Sunog'
-            : 'Typhoon, Flood, Quake, Fire',
+            ? 'Pangkalahatan, Baha, Sunog, Lindol'
+            : 'General, Flood, Fire, Quake',
         onTap: () {
           Navigator.push(
             context,
@@ -1164,8 +1195,8 @@ class HomeDashboardScreen extends StatelessWidget {
         iconColor: isDark ? Colors.lightBlue.shade200 : AppTheme.primaryAccent,
         title: s.householdPlan,
         subtitle: isFil
-            ? 'Tagpuan at mga emergency roles'
-            : 'Meeting places & family roles',
+            ? 'Tagpuan, shutoff at ICE card'
+            : 'Meeting points, shutoffs & ICE',
         onTap: () {
           Navigator.push(
             context,
@@ -1183,8 +1214,12 @@ class HomeDashboardScreen extends StatelessWidget {
             : (isDark ? Colors.amber.shade300 : AppTheme.warningAmber),
         title: s.replacementAlerts,
         subtitle: alertCount > 0
-            ? (isFil ? '$alertCount kailangan palitan' : '$alertCount items need review')
-            : (isFil ? '$missingCount kulang pa' : '$missingCount left to pack'),
+            ? (isFil
+                ? '$alertCount palitan • Eat & Rotate / LGU'
+                : '$alertCount alerts • Eat & Rotate / LGU')
+            : (isFil
+                ? '$missingCount kulang • LGU Kit Support'
+                : '$missingCount left • Eat & Rotate / LGU'),
         onTap: () {
           Navigator.push(
             context,

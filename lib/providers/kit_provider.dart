@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/kit_item.dart';
 import '../models/household_profile.dart';
 import '../data/default_kit_items.dart';
+import '../data/kit_budget_catalog.dart';
 import '../utils/notification_helper.dart';
 
 enum ItemFilterStatus {
@@ -50,6 +51,14 @@ class KitProvider extends ChangeNotifier {
   ItemFilterStatus get filterStatus => _filterStatus;
   KitSortOrder get sortOrder => _sortOrder;
   HouseholdProfile get householdProfile => _householdProfile;
+  KitBudgetTier get budgetTier => _householdProfile.budgetTier;
+  int get estimatedTotalKitCostPhp =>
+      KitBudgetCatalog.totalKitCostPhp(_items, _householdProfile.budgetTier);
+  int get estimatedRemainingCostPhp =>
+      KitBudgetCatalog.remainingRestockCostPhp(
+        _items,
+        _householdProfile.budgetTier,
+      );
   int get expiryAlertDays => _expiryAlertDays;
 
   List<KitItem> get allItems => List.unmodifiable(_items);
@@ -468,6 +477,87 @@ class KitProvider extends ChangeNotifier {
     }
   }
 
+  /// Zero-waste FIFO rotation: resident consumes near-expiry food/water at home
+  /// and logs fresh stock with a renewed shelf life (default +365 days).
+  void consumeAndRotateItem(String id, {int shelfLifeDays = 365}) {
+    final newExpiry = DateTime.now().add(Duration(days: shelfLifeDays));
+    markItemReplaced(id, newExpiry);
+  }
+
+  /// Updates only the household's monthly income / kit budget tier.
+  Future<void> setBudgetTier(KitBudgetTier tier) async {
+    if (_householdProfile.budgetTier == tier) return;
+    _householdProfile = _householdProfile.copyWith(budgetTier: tier);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_profileKey, _householdProfile.toJson());
+    } catch (_) {}
+    _notifyCloudSync();
+    notifyListeners();
+  }
+
+  /// Quick-pack an existing Go-Bag item or add a newly scanned grocery/pharmacy item.
+  ({KitItem item, bool wasExisting}) quickPackOrAddFromScan({
+    String? matchedItemId,
+    required String name,
+    required KitCategory category,
+    required String unit,
+    int addQty = 1,
+    int defaultTarget = 3,
+    int? shelfLifeDays,
+    String notes = '',
+  }) {
+    final now = DateTime.now();
+    int idx = -1;
+    if (matchedItemId != null && matchedItemId.isNotEmpty) {
+      idx = _items.indexWhere((e) => e.id == matchedItemId);
+    }
+    if (idx == -1) {
+      final needle = name.trim().toLowerCase();
+      idx = _items.indexWhere((e) => e.name.trim().toLowerCase() == needle);
+    }
+
+    if (idx != -1) {
+      final existing = _items[idx];
+      final newQty = existing.quantity + math.max(1, addQty);
+      final shouldRefreshExpiry = shelfLifeDays != null &&
+          (existing.expirationDate == null || existing.isExpired);
+      final updated = existing.copyWith(
+        quantity: newQty,
+        isPacked: newQty >= existing.targetQuantity,
+        expirationDate: shouldRefreshExpiry
+            ? now.add(Duration(days: shelfLifeDays))
+            : existing.expirationDate,
+      );
+      _items[idx] = updated;
+      _saveToStorage();
+      _notifyCloudSync();
+      notifyListeners();
+      return (item: updated, wasExisting: true);
+    }
+
+    final qty = math.max(1, addQty);
+    final target = math.max(qty, defaultTarget);
+    final created = KitItem(
+      id: 'scan_${now.millisecondsSinceEpoch}_${_items.length}',
+      name: name.trim(),
+      category: category,
+      quantity: qty,
+      targetQuantity: target,
+      unit: unit.trim().isEmpty ? 'pcs' : unit.trim(),
+      expirationDate: shelfLifeDays != null
+          ? now.add(Duration(days: shelfLifeDays))
+          : null,
+      isPacked: qty >= target,
+      notes: notes.trim(),
+    );
+    _items.add(created);
+    _saveToStorage();
+    _notifyCloudSync();
+    notifyListeners();
+    return (item: created, wasExisting: false);
+  }
+
   void addItem(KitItem newItem) {
     _items.add(newItem);
     _saveToStorage();
@@ -640,6 +730,23 @@ class KitProvider extends ChangeNotifier {
       ));
     }
 
+    // Tailor emergency cash note to household income / budget tier
+    final cashIdx = _items.indexWhere((e) => e.id == 'emergency_cash');
+    if (cashIdx != -1) {
+      final tierCashNote = switch (profile.budgetTier) {
+        KitBudgetTier.budget =>
+          'Budget-Saver target: ₱300–₱500 in ₱20/₱50 bills & coins for jeepney/tricycle fare & drinking water when ATMs are offline.',
+        KitBudgetTier.standard =>
+          'Standard target: ₱1,000–₱2,000 in small bills (₱20, ₱50, ₱100) for 72-hr transport, water & medicines.',
+        KitBudgetTier.comprehensive =>
+          'Comprehensive target: ₱3,000–₱5,000 in small bills split across two waterproof pouches.',
+      };
+      if (_items[cashIdx].notes != tierCashNote) {
+        _items[cashIdx] = _items[cashIdx].copyWith(notes: tierCashNote);
+        updated++;
+      }
+    }
+
     await _saveToStorage();
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -651,43 +758,87 @@ class KitProvider extends ChangeNotifier {
     return (updatedCount: updated, addedCount: added);
   }
 
-  /// Generates a formatted shopping/restock list for clipboard export
-  String generateRestockSummaryText() {
+  /// Generates a formatted shopping/restock list with Philippine Peso (₱) estimates
+  String generateRestockSummaryText({bool isFil = false}) {
+    final tier = _householdProfile.budgetTier;
     final buffer = StringBuffer();
-    buffer.writeln('LIFECHECKPOINT RESTOCK & REPLACEMENT LIST');
     buffer.writeln(
-        'Readiness Score: ${readinessPercentage.toStringAsFixed(0)}% ($readinessStatus)');
+      isFil
+          ? 'LIFECHECKPOINT LISTAHAN NG BIBILHIN (GO-BAG)'
+          : 'LIFECHECKPOINT GO-BAG RESTOCK & BUDGET LIST',
+    );
+    buffer.writeln(
+      isFil
+          ? 'Pamilya: ${_householdProfile.totalPeople} tao • Budget Tier: ${tier.localizedName(true)} (${tier.incomeBracket(true)})'
+          : 'Household: ${_householdProfile.totalPeople} people • Budget Tier: ${tier.localizedName(false)} (${tier.incomeBracket(false)})',
+    );
+    buffer.writeln(
+      isFil
+          ? 'Kahandaan: ${readinessPercentage.toStringAsFixed(0)}% • Tinatayang Kulang na Budget: ${KitBudgetCatalog.formatPhp(estimatedRemainingCostPhp)}'
+          : 'Readiness Score: ${readinessPercentage.toStringAsFixed(0)}% • Est. Remaining Budget: ${KitBudgetCatalog.formatPhp(estimatedRemainingCostPhp)}',
+    );
     buffer.writeln('');
 
     if (expiredItems.isNotEmpty) {
-      buffer.writeln('[URGENT - EXPIRED ITEMS]');
+      buffer.writeln(
+        isFil
+            ? '[AGARAN — PASO NA / PALITAN AGAD]'
+            : '[URGENT — EXPIRED ITEMS TO REPLACE]',
+      );
       for (final item in expiredItems) {
-        buffer.writeln('- ${item.name} (Expired)');
+        final cost = KitBudgetCatalog.missingItemCostPhp(item, tier);
+        buffer.writeln(
+          '- ${localizedKitItemName(item, isFil)} (${item.targetQuantity} ${item.unit}) • ~${KitBudgetCatalog.formatPhp(cost)}',
+        );
       }
       buffer.writeln('');
     }
 
     if (expiringSoonItems.isNotEmpty) {
-      buffer.writeln('[WARNING - EXPIRING WITHIN $_expiryAlertDays DAYS]');
+      buffer.writeln(
+        isFil
+            ? '[PAALALA — MAPAPASO SA LOOB NG $_expiryAlertDays ARAW (EAT & ROTATE)]'
+            : '[EXPIRING WITHIN $_expiryAlertDays DAYS — EAT & ROTATE]',
+      );
       for (final item in expiringSoonItems) {
-        buffer.writeln('- ${item.name} (${item.daysUntilExpiration} days left)');
+        final cost = KitBudgetCatalog.targetItemCostPhp(item, tier);
+        buffer.writeln(
+          '- ${localizedKitItemName(item, isFil)} (${item.daysUntilExpiration}d left) • ~${KitBudgetCatalog.formatPhp(cost)}',
+        );
       }
       buffer.writeln('');
     }
 
     if (missingItems.isNotEmpty) {
-      buffer.writeln('[MISSING / LOW QUANTITY ITEMS]');
+      buffer.writeln(
+        isFil
+            ? '[KULANG NA SUPLAY SA GO-BAG]'
+            : '[MISSING / LOW QUANTITY ITEMS]',
+      );
       for (final item in missingItems) {
         final needed = (item.targetQuantity - item.quantity).clamp(1, 999);
+        final cost = KitBudgetCatalog.missingItemCostPhp(item, tier);
         buffer.writeln(
-            '- ${item.name}: Need $needed more ${item.unit} (Have ${item.quantity}/${item.targetQuantity})');
+          '- ${localizedKitItemName(item, isFil)}: ${isFil ? 'Kulang' : 'Need'} $needed ${item.unit} • ~${KitBudgetCatalog.formatPhp(cost)}',
+        );
       }
+      buffer.writeln('');
     }
 
     if (expiredItems.isEmpty &&
         expiringSoonItems.isEmpty &&
         missingItems.isEmpty) {
-      buffer.writeln('All supplies are packed and within valid shelf-life!');
+      buffer.writeln(
+        isFil
+            ? 'Lahat ng gamit sa Go-Bag ay kumpleto at bago pa!'
+            : 'All supplies are packed and within valid shelf-life!',
+      );
+    } else {
+      buffer.writeln(
+        isFil
+            ? 'Tinatayang Kabuuang Gastos sa Restock: ${KitBudgetCatalog.formatPhp(estimatedRemainingCostPhp)}'
+            : 'Estimated Total Restock Budget: ${KitBudgetCatalog.formatPhp(estimatedRemainingCostPhp)}',
+      );
     }
 
     return buffer.toString();

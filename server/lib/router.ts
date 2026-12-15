@@ -21,6 +21,7 @@ import type {
   FloodCorridorStatus,
   HouseholdProfileData,
   IsoEvaluationRecord,
+  KitAssistanceStatus,
   KitItemRecord,
   PushSubscriptionRecord,
   RespondentRole,
@@ -3077,6 +3078,220 @@ export async function handleApiRequest(
           : 'ended';
       const ended = await store.endVoiceCall(callId, reason);
       return json({ call: ended ?? existing });
+    }
+
+    // Manila LGU / Barangay Go-Bag Replenishment & Kit Assistance Requests
+    if (method === 'GET' && path === '/kit-assistance') {
+      const claims = await getActiveSession(req, store);
+      if (!claims) return json({ error: 'Unauthorized' }, 401);
+      if (!claims.householdId) return json({ requests: [] });
+
+      const requests = await store.getKitAssistanceRequestsForHousehold(
+        claims.householdId,
+        20,
+      );
+      return json({ requests });
+    }
+
+    if (method === 'POST' && path === '/kit-assistance') {
+      const claims = await getActiveSession(req, store);
+      if (!claims) return json({ error: 'Unauthorized' }, 401);
+      if (!claims.householdId) {
+        return json({ error: 'Household session is required.' }, 400);
+      }
+
+      const limited = await checkRateLimitOrReject(
+        store,
+        `kit_assist:${claims.sub}`,
+        6,
+        60 * 60 * 1000,
+      );
+      if (limited) return limited;
+
+      const body = await parseJsonBody(req);
+      const district =
+        typeof body.district === 'string' && body.district.trim()
+          ? body.district.trim().slice(0, 80)
+          : 'City of Manila';
+      const barangay =
+        typeof body.barangay === 'string' ? body.barangay.trim().slice(0, 120) : '';
+      if (barangay.length < 2) {
+        return json(
+          { error: 'Please enter your Manila Barangay / address.' },
+          400,
+        );
+      }
+      const contactPhone =
+        typeof body.contactPhone === 'string'
+          ? body.contactPhone.trim().slice(0, 40)
+          : '';
+      if (contactPhone.length > 0 && !isValidCheckinContactPhone(contactPhone)) {
+        return json(
+          { error: 'Provide a valid 11-digit PH mobile number (e.g. 09171234567).' },
+          400,
+        );
+      }
+      const rawItems = Array.isArray(body.requestedItems)
+        ? body.requestedItems
+        : [];
+      const requestedItems = rawItems
+        .map((x) => (typeof x === 'string' ? x.trim().slice(0, 100) : ''))
+        .filter((x) => x.length > 0)
+        .slice(0, 25);
+      if (requestedItems.length === 0) {
+        return json(
+          { error: 'Select at least one Go-Bag item needed for assistance.' },
+          400,
+        );
+      }
+      const rawTier =
+        typeof body.budgetTier === 'string'
+          ? body.budgetTier.trim().toLowerCase()
+          : 'budget';
+      const budgetTier =
+        rawTier === 'standard' || rawTier === 'comprehensive'
+          ? rawTier
+          : 'budget';
+      const notes =
+        typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : '';
+
+      const requesterName = claims.fullName || 'Household Member';
+      const record = await store.createKitAssistanceRequest({
+        householdId: claims.householdId,
+        userId: claims.sub,
+        requesterName,
+        contactPhone,
+        district,
+        barangay,
+        budgetTier,
+        requestedItems,
+        notes,
+      });
+
+      // Notify subscribed DRRM Admins via Web Push (non-fatal)
+      try {
+        const subs = await store.getHouseholdAndAdminPushSubscriptions(
+          claims.householdId,
+          claims.sub,
+        );
+        if (subs.length > 0) {
+          const sender = opts?.sendWebPush ?? sendWebPushNotification;
+          await dispatchWebPushBatches(
+            subs,
+            {
+              title: `BARANGAY KIT REQUEST: ${barangay} (${district})`,
+              body: `${requesterName} requested ${requestedItems.slice(0, 3).join(', ')}${requestedItems.length > 3 ? ` +${requestedItems.length - 3} more` : ''}`,
+              severity: 'info',
+              tag: `kit-assist-${record.id}`,
+              url: './',
+            },
+            store,
+            sender,
+            { urgency: 'normal', ttlSeconds: 3600, deadlineMs: 3000 },
+          );
+        }
+      } catch {
+        // Non-fatal
+      }
+
+      return json({ request: record }, 201);
+    }
+
+    if (method === 'PATCH' && path.startsWith('/admin/kit-assistance/')) {
+      const claims = await getActiveSession(req, store);
+      const denied = await authorizeAdminOrReject(
+        req,
+        store,
+        claims,
+        'Admin authorization required to update LGU kit assistance requests.',
+      );
+      if (denied) return denied;
+
+      const reqId = decodeURIComponent(
+        path.slice('/admin/kit-assistance/'.length),
+      ).trim();
+      if (!UUID_REGEX.test(reqId)) {
+        return json({ error: 'Invalid kit assistance request ID.' }, 400);
+      }
+
+      const body = await parseJsonBody(req);
+      const rawStatus =
+        typeof body.status === 'string' ? body.status.trim().toLowerCase() : '';
+      const validStatuses: KitAssistanceStatus[] = [
+        'pending',
+        'approved',
+        'ready_for_pickup',
+        'fulfilled',
+        'declined',
+      ];
+      if (!validStatuses.includes(rawStatus as KitAssistanceStatus)) {
+        return json(
+          {
+            error:
+              'status must be pending, approved, ready_for_pickup, fulfilled, or declined.',
+          },
+          400,
+        );
+      }
+      const status = rawStatus as KitAssistanceStatus;
+      const lguReply =
+        typeof body.lguReply === 'string'
+          ? body.lguReply.trim().slice(0, 500)
+          : '';
+      const handledBy = claims?.fullName || 'Manila DRRMO Admin';
+
+      const updated = await store.updateKitAssistanceRequest(reqId, {
+        status,
+        lguReply,
+        handledBy,
+      });
+      if (!updated) {
+        return json({ error: 'Kit assistance request not found.' }, 404);
+      }
+
+      await logAdminAction(
+        store,
+        claims,
+        'UPDATE_KIT_ASSISTANCE',
+        'kit_assistance',
+        reqId,
+        `Marked ${updated.barangay} (${updated.district}) kit request as ${status}${lguReply ? ` — "${lguReply.slice(0, 120)}"` : ''}`,
+      );
+
+      // Push status update back to the requesting household (non-fatal)
+      let pushSent = 0;
+      try {
+        const hhSubs = await store.getHouseholdPushSubscriptions(
+          updated.householdId,
+        );
+        if (hhSubs.length > 0) {
+          const sender = opts?.sendWebPush ?? sendWebPushNotification;
+          const label =
+            status === 'ready_for_pickup'
+              ? 'READY FOR PICKUP'
+              : status.toUpperCase();
+          const result = await dispatchWebPushBatches(
+            hhSubs,
+            {
+              title: `MANILA DRRMO KIT REQUEST: ${label}`,
+              body:
+                lguReply ||
+                `Your Barangay Go-Bag assistance request (${updated.barangay}) is now ${label}.`,
+              severity: 'info',
+              tag: `kit-assist-reply-${updated.id}`,
+              url: './',
+            },
+            store,
+            sender,
+            { urgency: 'normal', ttlSeconds: 3600, deadlineMs: 3000 },
+          );
+          pushSent = result.sent;
+        }
+      } catch {
+        // Non-fatal
+      }
+
+      return json({ request: updated, pushSent });
     }
 
     return json({ error: `Route not found: ${method} ${path}` }, 404);

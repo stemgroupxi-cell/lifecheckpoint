@@ -1324,8 +1324,8 @@ test('OWASP password policy, RA 10173 JSON export, Admin Audit Trail + systemHea
   assert.equal(overview.status, 200);
   assert.equal(overview.json.systemHealth.databaseConnected, true);
   assert.equal(overview.json.systemHealth.rateLimitActive, true);
-  assert.equal(overview.json.systemHealth.rlsEnabledTables, 13);
-  assert.equal(overview.json.systemHealth.totalTables, 13);
+  assert.equal(overview.json.systemHealth.rlsEnabledTables, 15);
+  assert.equal(overview.json.systemHealth.totalTables, 15);
   assert.ok(overview.json.systemHealth.pgVersion);
   assert.ok(overview.json.auditLogs.length >= 2);
   assert.equal(overview.json.auditLogs[0].action, 'UPDATE_FLOOD_CORRIDOR');
@@ -2116,4 +2116,133 @@ test('v79 hardening: shared-Wi-Fi 50-user login burst, per-account brute-force l
     if (j.status === 429) joinRateLimited = true;
   }
   assert.equal(joinRateLimited, true);
+});
+
+test('v80 Manila LGU / Barangay Kit Assistance flow: submit, BOLA isolation, admin RBAC, pickup reply, audit log, and Web Push', async () => {
+  const store = new InMemoryStore();
+  const pushLog = [];
+  const fakeSendPush = async (sub, payload) => {
+    pushLog.push({ endpoint: sub.endpoint, payload });
+    return { ok: true, status: 201 };
+  };
+
+  // Register Resident A & Resident B (two separate households) + Admin
+  const resA = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'resident.a@manila.ph',
+      password: 'Password123',
+      fullName: 'Aling Nena',
+      phoneNumber: '09171234501',
+      householdName: 'Nena Household',
+    },
+  });
+  assert.equal(resA.status, 201);
+
+  const resB = await callApi(store, '/auth/register', {
+    method: 'POST',
+    body: {
+      email: 'resident.b@manila.ph',
+      password: 'Password123',
+      fullName: 'Mang Kanor',
+      phoneNumber: '09181234502',
+      householdName: 'Kanor Household',
+    },
+  });
+  assert.equal(resB.status, 201);
+
+  // Subscribe Resident A to Web Push so we verify LGU pickup notification delivery
+  await callApi(store, '/push/subscribe', {
+    method: 'POST',
+    token: resA.json.token,
+    body: {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/resident-a-kit-sub',
+      keys: {
+        p256dh: 'B'.repeat(87),
+        auth: 'A'.repeat(22),
+      },
+    },
+  });
+
+  // Validation rejects empty barangay or empty items
+  const invalidReq = await callApi(store, '/kit-assistance', {
+    method: 'POST',
+    token: resA.json.token,
+    body: { district: 'Tondo', barangay: '', requestedItems: ['Water'] },
+  });
+  assert.equal(invalidReq.status, 400);
+
+  // Resident A submits a Barangay Go-Bag refill request (Budget-Saver tier)
+  const created = await callApi(store, '/kit-assistance', {
+    method: 'POST',
+    token: resA.json.token,
+    body: {
+      district: 'Tondo',
+      barangay: 'Barangay 105 (Baseco / Tondo)',
+      contactPhone: '09171234501',
+      budgetTier: 'budget',
+      requestedItems: ['Drinking Water (1L)', 'Canned Goods', 'Paracetamol 500mg'],
+      notes: 'Expired canned food and low-income household with 1 senior.',
+    },
+    sendWebPush: fakeSendPush,
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.json.request.status, 'pending');
+  assert.equal(created.json.request.budgetTier, 'budget');
+  const reqId = created.json.request.id;
+
+  // BOLA isolation: Resident A sees their request; Resident B sees 0
+  const listA = await callApi(store, '/kit-assistance', { token: resA.json.token });
+  assert.equal(listA.status, 200);
+  assert.equal(listA.json.requests.length, 1);
+  assert.equal(listA.json.requests[0].id, reqId);
+
+  const listB = await callApi(store, '/kit-assistance', { token: resB.json.token });
+  assert.equal(listB.status, 200);
+  assert.equal(listB.json.requests.length, 0);
+
+  // RBAC: Resident cannot approve their own request
+  const residentApprove = await callApi(store, `/admin/kit-assistance/${reqId}`, {
+    method: 'PATCH',
+    token: resA.json.token,
+    body: { status: 'approved', lguReply: 'Self approved' },
+  });
+  assert.equal(residentApprove.status, 403);
+
+  // Admin Overview lists the pending request
+  const ovBefore = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+  });
+  assert.equal(ovBefore.status, 200);
+  assert.equal(ovBefore.json.counts.pendingKitAssistance, 1);
+  assert.equal(ovBefore.json.kitAssistanceRequests.length, 1);
+  assert.equal(ovBefore.json.kitAssistanceRequests[0].householdName, 'Nena Household');
+
+  // Admin marks request Ready for Pickup with Barangay Hall reply -> pushes to Resident A + logs audit
+  const adminPatch = await callApi(store, `/admin/kit-assistance/${reqId}`, {
+    method: 'PATCH',
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+    body: {
+      status: 'ready_for_pickup',
+      lguReply: 'Approved! Claim your Vital Care Kit refill at Brgy. 105 Hall (9AM–4PM) with Manila ID.',
+    },
+    sendWebPush: fakeSendPush,
+  });
+  assert.equal(adminPatch.status, 200);
+  assert.equal(adminPatch.json.request.status, 'ready_for_pickup');
+  assert.equal(adminPatch.json.pushSent, 1);
+  assert.ok(pushLog.some((p) => p.payload.title.includes('READY FOR PICKUP')));
+
+  // Resident A fetches updated status & LGU pickup message
+  const listAAfter = await callApi(store, '/kit-assistance', { token: resA.json.token });
+  assert.equal(listAAfter.json.requests[0].status, 'ready_for_pickup');
+  assert.ok(listAAfter.json.requests[0].lguReply.includes('Brgy. 105 Hall'));
+
+  // Audit log includes UPDATE_KIT_ASSISTANCE
+  const ovAfter = await callApi(store, '/admin/overview', {
+    headers: { 'x-admin-code': 'DRRM-TEST-ADMIN' },
+  });
+  assert.ok(
+    ovAfter.json.auditLogs.some((l) => l.action === 'UPDATE_KIT_ASSISTANCE'),
+  );
 });

@@ -1,5 +1,7 @@
 export type UserRole = 'household' | 'admin';
 
+export type KitBudgetTierValue = 'budget' | 'standard' | 'comprehensive';
+
 export interface HouseholdProfileData {
   adults: number;
   children: number;
@@ -9,6 +11,7 @@ export interface HouseholdProfileData {
   isFloodProne: boolean;
   isEarthquakeZone: boolean;
   hasChronicMedicalNeeds: boolean;
+  budgetTier?: KitBudgetTierValue;
 }
 
 export interface HouseholdRecord {
@@ -266,14 +269,42 @@ export interface AdminOverviewData {
     checkinsNeedingHelp: number;
     evaluationsTotal: number;
     activeAdvisories: number;
+    pendingKitAssistance: number;
   };
   households: AdminHouseholdSummary[];
   recentCheckins: AdminCheckinItem[];
   shelters: EvacuationCenterRecord[];
   advisories: DrrmAdvisoryRecord[];
   floodCorridors: FloodCorridorRecord[];
+  kitAssistanceRequests: KitAssistanceRequestRecord[];
   auditLogs: AdminAuditLogRecord[];
   systemHealth: SystemHealthSnapshot;
+}
+
+export type KitAssistanceStatus =
+  | 'pending'
+  | 'approved'
+  | 'ready_for_pickup'
+  | 'fulfilled'
+  | 'declined';
+
+export interface KitAssistanceRequestRecord {
+  id: string;
+  householdId: string;
+  householdName?: string;
+  userId: string | null;
+  requesterName: string;
+  contactPhone: string;
+  district: string;
+  barangay: string;
+  budgetTier: string;
+  requestedItems: string[];
+  notes: string;
+  status: KitAssistanceStatus;
+  lguReply: string;
+  handledBy: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type VoiceCallStatus =

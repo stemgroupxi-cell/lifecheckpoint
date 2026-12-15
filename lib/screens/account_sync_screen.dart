@@ -960,8 +960,8 @@ class _AccountSyncScreenState extends State<AccountSyncScreen> {
                       ? 'Handa offline (${_pwaCacheVersion.isNotEmpty ? '$_pwaCacheVersion • ' : ''}$_pwaCachedAssets files)'
                       : 'Cached offline (${_pwaCacheVersion.isNotEmpty ? '$_pwaCacheVersion • ' : ''}$_pwaCachedAssets files)')
                   : (isFil
-                      ? 'Naka-standby — gumagana ang lokal na Go-Bag, Plano at Hotlines'
-                      : 'Standby — local Go-Bag, Family Plan & Hotlines remain saved'),
+                      ? 'Naka-standby — gumagana ang lokal na Go-Bag, Plano sa Paglikas at Hotlines'
+                      : 'Standby — local Go-Bag, Evacuation Plan & Hotlines remain saved'),
             ),
             if (supportsOfflineMapDownload)
               checkRow(

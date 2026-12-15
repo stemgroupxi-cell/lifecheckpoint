@@ -369,8 +369,8 @@ class _DisasterGuideScreenState extends State<DisasterGuideScreen> {
                             Expanded(
                               child: Text(
                                 isFil
-                                    ? 'Mga Kailangang Gamit para sa ${activeGuide.type.shortName}'
-                                    : 'Priority Supplies for ${activeGuide.type.shortName}',
+                                    ? 'Mga Kailangang Gamit para sa ${activeGuide.type.localizedShortName(true)}'
+                                    : 'Priority Supplies for ${activeGuide.type.localizedShortName(false)}',
                                 style: TextStyle(
                                   fontSize: 15,
                                   fontWeight: FontWeight.bold,
@@ -582,18 +582,14 @@ class _DisasterGuideScreenState extends State<DisasterGuideScreen> {
 
   IconData _getDisasterIcon(DisasterType type) {
     switch (type) {
-      case DisasterType.typhoon:
-        return Icons.cyclone;
-      case DisasterType.earthquake:
-        return Icons.vibration;
+      case DisasterType.general:
+        return Icons.shield_outlined;
       case DisasterType.flood:
-        return Icons.tsunami;
+        return Icons.flood_rounded;
       case DisasterType.fire:
-        return Icons.local_fire_department;
-      case DisasterType.landslide:
-        return Icons.terrain;
-      case DisasterType.volcanicEruption:
-        return Icons.volcano;
+        return Icons.local_fire_department_rounded;
+      case DisasterType.earthquake:
+        return Icons.vibration_rounded;
     }
   }
 }

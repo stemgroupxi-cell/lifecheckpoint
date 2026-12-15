@@ -69,3 +69,13 @@ Future<String?> pickTextFile({String accept = '.json'}) async => null;
 Future<({bool active, String version, int assetCount})>
     getLivePwaCacheStatus() async =>
         (active: false, version: '', assetCount: 0);
+
+bool supportsCameraBarcodeScanner() => false;
+
+Future<({bool ok, String code, String format, String error})>
+    scanBarcodeWithCamera({
+  String title = 'Scan Go-Bag Item Barcode',
+  String hint = 'Point rear camera at any grocery or medicine barcode',
+  String cancelLabel = 'Cancel / Type Manually',
+}) async =>
+        (ok: false, code: '', format: '', error: 'unsupported_detector');

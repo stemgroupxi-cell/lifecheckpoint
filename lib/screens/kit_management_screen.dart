@@ -4,12 +4,14 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '../data/default_kit_items.dart';
+import '../data/kit_budget_catalog.dart';
 import '../models/household_profile.dart';
 import '../models/kit_item.dart';
 import '../providers/kit_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/app_strings.dart';
 import '../utils/app_theme.dart';
+import '../widgets/kit_barcode_scanner_sheet.dart';
 import '../widgets/responsive_container.dart';
 import 'notifications_screen.dart';
 
@@ -170,8 +172,8 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                           icon: const Icon(Icons.groups_outlined, size: 18),
                           label: Text(
                             isFil
-                                ? '${kit.householdProfile.totalPeople} tao'
-                                : 'Family: ${kit.householdProfile.totalPeople}',
+                                ? '${kit.householdProfile.totalPeople} • ${kit.budgetTier.shortBadge(true)}'
+                                : '${kit.householdProfile.totalPeople}p • ${kit.budgetTier.shortBadge(false)}',
                             style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
@@ -185,6 +187,76 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                           ),
                         ),
                       ],
+                    ),
+
+                    // Compact Household Budget Tier & ₱ Restock Strip (1-tap switch)
+                    const SizedBox(height: 8),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => _showSmartRecommenderDialog(
+                        context,
+                        kit,
+                        isDark,
+                        isFil,
+                      ),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.safeGreen.withAlpha(isDark ? 34 : 14),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: AppTheme.safeGreen.withAlpha(isDark ? 95 : 65),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.account_balance_wallet_outlined,
+                              size: 16,
+                              color: isDark
+                                  ? Colors.green.shade200
+                                  : AppTheme.safeGreen,
+                            ),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                kit.estimatedRemainingCostPhp > 0
+                                    ? (isFil
+                                        ? '${kit.budgetTier.localizedName(true)} • Tinatayang kulang: ${KitBudgetCatalog.formatPhp(kit.estimatedRemainingCostPhp)}'
+                                        : '${kit.budgetTier.localizedName(false)} • Est. restock: ${KitBudgetCatalog.formatPhp(kit.estimatedRemainingCostPhp)}')
+                                    : (isFil
+                                        ? '${kit.budgetTier.localizedName(true)} • Kumpleto ang Go-Bag!'
+                                        : '${kit.budgetTier.localizedName(false)} • Kit fully stocked!'),
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: isDark
+                                      ? Colors.green.shade100
+                                      : const Color(0xFF065F46),
+                                ),
+                              ),
+                            ),
+                            Text(
+                              isFil ? 'Palitan' : 'Budget',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: accentTone,
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: accentTone,
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
 
                     // Urgent Inline Expiration Alert Strip
@@ -361,77 +433,124 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                     ),
                     const SizedBox(height: 8),
 
-                    // Category Dropdown + Add Button
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            height: 44,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            decoration: BoxDecoration(
+                    // Category Dropdown + Quick Scan & Add Buttons (responsive for 360px + Large Text)
+                    LayoutBuilder(
+                      builder: (ctx, constraints) {
+                        final categoryDropdown = Container(
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? AppTheme.darkElevated
+                                : AppTheme.surfaceBg,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
                               color: isDark
-                                  ? AppTheme.darkElevated
-                                  : AppTheme.surfaceBg,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: isDark
-                                    ? AppTheme.darkBorder
-                                    : AppTheme.lightBorder,
-                              ),
+                                  ? AppTheme.darkBorder
+                                  : AppTheme.lightBorder,
                             ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<KitCategory?>(
-                                value: kit.selectedCategory,
-                                isExpanded: true,
-                                dropdownColor:
-                                    isDark ? AppTheme.darkCard : Colors.white,
-                                hint: Text(
-                                  isFil
-                                      ? 'Lahat ng Kategorya'
-                                      : 'All Categories',
-                                  style: const TextStyle(fontSize: 13.5),
+                          ),
+                          child: DropdownButtonHideUnderline(
+                            child: DropdownButton<KitCategory?>(
+                              value: kit.selectedCategory,
+                              isExpanded: true,
+                              dropdownColor:
+                                  isDark ? AppTheme.darkCard : Colors.white,
+                              hint: Text(
+                                isFil
+                                    ? 'Lahat ng Kategorya'
+                                    : 'All Categories',
+                                style: const TextStyle(fontSize: 13.5),
+                              ),
+                              items: [
+                                DropdownMenuItem<KitCategory?>(
+                                  value: null,
+                                  child: Text(
+                                    isFil
+                                        ? 'Lahat ng Kategorya'
+                                        : 'All Categories',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13.5),
+                                  ),
                                 ),
-                                items: [
-                                  DropdownMenuItem<KitCategory?>(
-                                    value: null,
+                                ...KitCategory.values.map(
+                                  (cat) => DropdownMenuItem<KitCategory?>(
+                                    value: cat,
                                     child: Text(
-                                      isFil
-                                          ? 'Lahat ng Kategorya'
-                                          : 'All Categories',
+                                      s.categoryName(cat),
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(fontSize: 13.5),
                                     ),
                                   ),
-                                  ...KitCategory.values.map(
-                                    (cat) => DropdownMenuItem<KitCategory?>(
-                                      value: cat,
-                                      child: Text(
-                                        s.categoryName(cat),
-                                        style: const TextStyle(fontSize: 13.5),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                                onChanged: (cat) => kit.setSelectedCategory(cat),
-                              ),
+                                ),
+                              ],
+                              onChanged: (cat) => kit.setSelectedCategory(cat),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton.icon(
+                        );
+
+                        final scanBtn = FilledButton.tonalIcon(
                           style: FilledButton.styleFrom(
                             minimumSize: const Size(0, 44),
-                            padding: const EdgeInsets.symmetric(horizontal: 15),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          icon: const Icon(
+                            Icons.qr_code_scanner_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            isFil ? 'I-scan' : 'Scan',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onPressed: () => KitBarcodeScannerSheet.show(context),
+                        );
+
+                        final addBtn = FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
                           ),
                           icon: const Icon(Icons.add_rounded, size: 19),
-                          label: Text(isFil ? 'Dagdag' : 'Add'),
+                          label: Text(
+                            isFil ? 'Dagdag' : 'Add',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                           onPressed: () => _showAddEditItemDialog(
                             context,
                             kit,
                             isDark,
                             isFil,
                           ),
-                        ),
-                      ],
+                        );
+
+                        if (constraints.maxWidth < 460) {
+                          return Column(
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(child: scanBtn),
+                                  const SizedBox(width: 8),
+                                  Expanded(child: addBtn),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              categoryDropdown,
+                            ],
+                          );
+                        }
+
+                        return Row(
+                          children: [
+                            Expanded(child: categoryDropdown),
+                            const SizedBox(width: 8),
+                            scanBtn,
+                            const SizedBox(width: 8),
+                            addBtn,
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -853,6 +972,45 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                 ),
               ),
             ],
+            Builder(
+              builder: (_) {
+                final tier = kit.budgetTier;
+                final estCost = KitBudgetCatalog.missingItemCostPhp(item, tier);
+                final tip = KitBudgetCatalog.budgetTip(
+                  item,
+                  tier,
+                  isFil: isFil,
+                );
+                if (item.isComplete && !item.isExpired) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(left: 50, right: 8, top: 6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.safeGreen.withAlpha(isDark ? 28 : 12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      tip != null
+                          ? '${KitBudgetCatalog.formatPhp(estCost)} est. • $tip'
+                          : '${isFil ? 'Tinatayang gastos' : 'Est. cost'}: ${KitBudgetCatalog.formatPhp(estCost)}',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: isDark
+                            ? Colors.green.shade200
+                            : const Color(0xFF065F46),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
 
             const SizedBox(height: 10),
             Padding(
@@ -1162,38 +1320,7 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
     bool isDark,
     bool isFil,
   ) async {
-    final missing = kit.missingItems;
-    final expired = kit.expiredItems;
-    final expiring = kit.expiringSoonItems;
-
-    final buf = StringBuffer();
-    buf.writeln(
-      'LifeCheckpoint Go-Bag Shopping List (Family of ${kit.householdProfile.totalPeople})',
-    );
-    if (missing.isNotEmpty) {
-      buf.writeln('\nMISSING / LOW SUPPLIES (${missing.length}):');
-      for (final item in missing) {
-        final need = (item.targetQuantity - item.quantity).clamp(1, 999);
-        buf.writeln('[ ] ${item.name} — need $need ${item.unit}');
-      }
-    }
-    if (expired.isNotEmpty) {
-      buf.writeln('\nEXPIRED — REPLACE NOW (${expired.length}):');
-      for (final item in expired) {
-        buf.writeln('[ ] ${item.name} (${item.targetQuantity} ${item.unit})');
-      }
-    }
-    if (expiring.isNotEmpty) {
-      buf.writeln('\nEXPIRING SOON (${expiring.length}):');
-      for (final item in expiring) {
-        buf.writeln('[ ] ${item.name} (${item.targetQuantity} ${item.unit})');
-      }
-    }
-    if (missing.isEmpty && expired.isEmpty && expiring.isEmpty) {
-      buf.writeln('\nAll Go-Bag essentials are packed and fresh!');
-    }
-
-    final text = buf.toString().trim();
+    final text = kit.generateRestockSummaryText(isFil: isFil).trim();
     await Clipboard.setData(ClipboardData(text: text));
     if (!context.mounted) return;
 
@@ -1360,6 +1487,7 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
     bool isFloodProne = p.isFloodProne;
     bool isEarthquakeZone = p.isEarthquakeZone;
     bool hasChronicMeds = p.hasChronicMedicalNeeds;
+    KitBudgetTier budgetTier = p.budgetTier;
 
     final accentColor =
         isDark ? Colors.lightBlue.shade200 : AppTheme.primaryNavy;
@@ -1397,6 +1525,110 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+                Text(
+                  isFil
+                      ? 'Buwanang Kita / Budget ng Pamilya'
+                      : 'Household Income / Kit Budget Tier',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: accentColor,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ...KitBudgetTier.values.map((tier) {
+                  final selected = budgetTier == tier;
+                  final tierTotal =
+                      KitBudgetCatalog.totalKitCostPhp(kit.allItems, tier);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(11),
+                      onTap: () => setState(() => budgetTier = tier),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? accentColor.withAlpha(isDark ? 45 : 18)
+                              : (isDark
+                                  ? AppTheme.darkElevated
+                                  : AppTheme.surfaceBg),
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(
+                            color: selected
+                                ? accentColor
+                                : (isDark
+                                    ? AppTheme.darkBorder
+                                    : AppTheme.lightBorder),
+                            width: selected ? 1.6 : 1,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  selected
+                                      ? Icons.radio_button_checked_rounded
+                                      : Icons.radio_button_off_rounded,
+                                  size: 18,
+                                  color: selected ? accentColor : null,
+                                ),
+                                const SizedBox(width: 7),
+                                Expanded(
+                                  child: Text(
+                                    tier.localizedName(isFil),
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.safeGreen
+                                        .withAlpha(isDark ? 45 : 20),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    '~${KitBudgetCatalog.formatPhp(tierTotal)}',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: isDark
+                                          ? Colors.green.shade200
+                                          : AppTheme.safeGreen,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Padding(
+                              padding: const EdgeInsets.only(left: 25),
+                              child: Text(
+                                '${tier.incomeBracket(isFil)} • ${tier.description(isFil)}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: isDark
+                                      ? Colors.white70
+                                      : AppTheme.mutedSlate,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+                const Divider(),
                 _buildStepperRow(
                   isFil ? 'Matanda (18–59)' : 'Adults (18–59)',
                   adults,
@@ -1476,6 +1708,7 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                   isFloodProne: isFloodProne,
                   isEarthquakeZone: isEarthquakeZone,
                   hasChronicMedicalNeeds: hasChronicMeds,
+                  budgetTier: budgetTier,
                 );
                 final res = await kit.applySmartRecommendations(profile);
                 if (ctx.mounted) Navigator.pop(ctx);
@@ -1484,7 +1717,9 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                     SnackBar(
                       backgroundColor: AppTheme.safeGreen,
                       content: Text(
-                        'Go-Bag adjusted for ${profile.totalPeople} people (${res.updatedCount} updated, ${res.addedCount} added).',
+                        isFil
+                            ? 'Na-adjust ang Go-Bag para sa ${profile.totalPeople} tao (${budgetTier.localizedName(true)} • ${KitBudgetCatalog.formatPhp(kit.estimatedRemainingCostPhp)} kulang).'
+                            : 'Go-Bag tailored for ${profile.totalPeople} people • ${budgetTier.localizedName(false)} (${res.updatedCount} updated, ${res.addedCount} added).',
                       ),
                     ),
                   );

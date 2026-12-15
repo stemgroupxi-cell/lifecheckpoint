@@ -16,6 +16,8 @@ import type {
   HouseholdRecord,
   IsoEvaluationInput,
   IsoEvaluationRecord,
+  KitAssistanceRequestRecord,
+  KitAssistanceStatus,
   KitItemRecord,
   PushSubscriptionRecord,
   RateLimitResult,
@@ -254,6 +256,30 @@ export interface DataStore {
     id: string,
     reason: Extract<VoiceCallStatus, 'ended' | 'declined' | 'missed'>,
   ): Promise<VoiceCallRecord | null>;
+
+  createKitAssistanceRequest(input: {
+    householdId: string;
+    userId: string | null;
+    requesterName: string;
+    contactPhone: string;
+    district: string;
+    barangay: string;
+    budgetTier: string;
+    requestedItems: string[];
+    notes: string;
+  }): Promise<KitAssistanceRequestRecord>;
+  getKitAssistanceRequestsForHousehold(
+    householdId: string,
+    limit?: number,
+  ): Promise<KitAssistanceRequestRecord[]>;
+  updateKitAssistanceRequest(
+    id: string,
+    patch: {
+      status: KitAssistanceStatus;
+      lguReply: string;
+      handledBy: string;
+    },
+  ): Promise<KitAssistanceRequestRecord | null>;
 }
 
 function toIso(val: unknown): string {
@@ -454,6 +480,46 @@ function mapAuditLogRow(row: Record<string, unknown>): AdminAuditLogRecord {
     targetId: String(row.target_id ?? ''),
     summary: String(row.summary ?? ''),
     createdAt: toIso(row.created_at),
+  };
+}
+
+function normalizeKitAssistanceStatus(raw: unknown): KitAssistanceStatus {
+  const val = String(raw ?? 'pending').trim().toLowerCase();
+  if (
+    val === 'approved' ||
+    val === 'ready_for_pickup' ||
+    val === 'fulfilled' ||
+    val === 'declined'
+  ) {
+    return val;
+  }
+  return 'pending';
+}
+
+function mapKitAssistanceRow(
+  row: Record<string, unknown>,
+): KitAssistanceRequestRecord {
+  const items = parseJsonArray<unknown>(row.requested_items)
+    .map((x) => String(x ?? '').trim())
+    .filter((x) => x.length > 0)
+    .slice(0, 25);
+  return {
+    id: String(row.id),
+    householdId: String(row.household_id),
+    householdName: row.household_name ? String(row.household_name) : undefined,
+    userId: row.user_id ? String(row.user_id) : null,
+    requesterName: String(row.requester_name ?? 'Household Member'),
+    contactPhone: String(row.contact_phone ?? ''),
+    district: String(row.district ?? 'City of Manila'),
+    barangay: String(row.barangay ?? ''),
+    budgetTier: String(row.budget_tier ?? 'budget'),
+    requestedItems: items,
+    notes: String(row.notes ?? ''),
+    status: normalizeKitAssistanceStatus(row.status),
+    lguReply: String(row.lgu_reply ?? ''),
+    handledBy: row.handled_by ? String(row.handled_by) : null,
+    createdAt: toIso(row.created_at),
+    updatedAt: toIso(row.updated_at),
   };
 }
 
@@ -1317,6 +1383,7 @@ export class PostgresStore implements DataStore {
         (SELECT COUNT(*)::int FROM safety_checkins c LEFT JOIN users u ON u.id = c.user_id WHERE COALESCE(u.role, 'household') = 'household' AND c.acknowledged_at IS NULL AND (UPPER(c.status) LIKE '%ASSIST%' OR UPPER(c.status) LIKE '%HELP%')) AS checkins_needing_help,
         (SELECT COUNT(*)::int FROM iso_evaluations) AS evaluations_total,
         (SELECT COUNT(*)::int FROM drrm_advisories WHERE is_active = TRUE) AS active_advisories,
+        (SELECT COUNT(*)::int FROM kit_assistance_requests WHERE status IN ('pending', 'approved', 'ready_for_pickup')) AS pending_kit_assistance,
         (SELECT COUNT(*)::int FROM push_subscriptions) AS push_subscribers_count,
         (SELECT COUNT(*)::int FROM admin_audit_logs) AS audit_log_count,
         (SELECT COUNT(*)::int FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r') AS total_tables,
@@ -1450,6 +1517,25 @@ export class PostgresStore implements DataStore {
           ) f_row
         ), '[]'::json) AS flood_corridors_json,
         COALESCE((
+          SELECT json_agg(row_to_json(k_row))
+          FROM (
+            SELECT
+              kr.*,
+              COALESCE(h.name, 'Household') AS household_name
+            FROM kit_assistance_requests kr
+            LEFT JOIN households h ON h.id = kr.household_id
+            ORDER BY
+              CASE kr.status
+                WHEN 'pending' THEN 0
+                WHEN 'approved' THEN 1
+                WHEN 'ready_for_pickup' THEN 2
+                ELSE 3
+              END ASC,
+              kr.created_at DESC
+            LIMIT 50
+          ) k_row
+        ), '[]'::json) AS kit_assistance_json,
+        COALESCE((
           SELECT json_agg(row_to_json(l_row))
           FROM (
             SELECT * FROM admin_audit_logs
@@ -1466,6 +1552,9 @@ export class PostgresStore implements DataStore {
     const shelterRows = parseJsonArray<Record<string, unknown>>(c.shelters_json);
     const advisoryRows = parseJsonArray<Record<string, unknown>>(c.advisories_json);
     const floodRows = parseJsonArray<Record<string, unknown>>(c.flood_corridors_json);
+    const kitAssistanceRows = parseJsonArray<Record<string, unknown>>(
+      c.kit_assistance_json,
+    );
     const auditRows = parseJsonArray<Record<string, unknown>>(c.audit_logs_json);
 
     const households: AdminHouseholdSummary[] = hhRows.map((row) => {
@@ -1568,12 +1657,14 @@ export class PostgresStore implements DataStore {
         checkinsNeedingHelp: Number(c.checkins_needing_help ?? 0),
         evaluationsTotal: Number(c.evaluations_total ?? 0),
         activeAdvisories: Number(c.active_advisories ?? 0),
+        pendingKitAssistance: Number(c.pending_kit_assistance ?? 0),
       },
       households,
       recentCheckins,
       shelters: shelterRows.map(mapShelterRow),
       advisories: advisoryRows.map(mapAdvisoryRow),
       floodCorridors: floodRows.map(mapFloodCorridorRow),
+      kitAssistanceRequests: kitAssistanceRows.map(mapKitAssistanceRow),
       auditLogs: auditRows.map(mapAuditLogRow),
       systemHealth: {
         databaseConnected: true,
@@ -2029,6 +2120,76 @@ export class PostgresStore implements DataStore {
     `;
     return rows.length > 0 ? mapVoiceCallRow(rows[0]) : null;
   }
+
+  async createKitAssistanceRequest(input: {
+    householdId: string;
+    userId: string | null;
+    requesterName: string;
+    contactPhone: string;
+    district: string;
+    barangay: string;
+    budgetTier: string;
+    requestedItems: string[];
+    notes: string;
+  }): Promise<KitAssistanceRequestRecord> {
+    const sql = await ensureSchema();
+    const itemsPayload = JSON.stringify(input.requestedItems.slice(0, 25));
+    const rows = await sql`
+      INSERT INTO kit_assistance_requests (
+        household_id, user_id, requester_name, contact_phone,
+        district, barangay, budget_tier, requested_items, notes
+      ) VALUES (
+        ${input.householdId},
+        ${input.userId},
+        ${input.requesterName.slice(0, 100)},
+        ${input.contactPhone.slice(0, 40)},
+        ${input.district.slice(0, 80)},
+        ${input.barangay.slice(0, 120)},
+        ${input.budgetTier.slice(0, 32)},
+        ${itemsPayload}::jsonb,
+        ${input.notes.slice(0, 500)}
+      )
+      RETURNING *
+    `;
+    return mapKitAssistanceRow(rows[0]);
+  }
+
+  async getKitAssistanceRequestsForHousehold(
+    householdId: string,
+    limit = 20,
+  ): Promise<KitAssistanceRequestRecord[]> {
+    const sql = await ensureSchema();
+    const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
+    const rows = await sql`
+      SELECT * FROM kit_assistance_requests
+      WHERE household_id = ${householdId}
+      ORDER BY created_at DESC
+      LIMIT ${safeLimit}
+    `;
+    return rows.map(mapKitAssistanceRow);
+  }
+
+  async updateKitAssistanceRequest(
+    id: string,
+    patch: {
+      status: KitAssistanceStatus;
+      lguReply: string;
+      handledBy: string;
+    },
+  ): Promise<KitAssistanceRequestRecord | null> {
+    const sql = await ensureSchema();
+    const rows = await sql`
+      UPDATE kit_assistance_requests
+      SET
+        status = ${patch.status},
+        lgu_reply = ${patch.lguReply.slice(0, 500)},
+        handled_by = ${patch.handledBy.slice(0, 100)},
+        updated_at = NOW()
+      WHERE id = ${id}
+      RETURNING *
+    `;
+    return rows.length > 0 ? mapKitAssistanceRow(rows[0]) : null;
+  }
 }
 
 export class InMemoryStore implements DataStore {
@@ -2046,6 +2207,7 @@ export class InMemoryStore implements DataStore {
   private rateLimits = new Map<string, { count: number; windowStartMs: number }>();
   private auditLogs: AdminAuditLogRecord[] = [];
   private voiceCalls = new Map<string, VoiceCallRecord>();
+  private kitAssistanceRequests = new Map<string, KitAssistanceRequestRecord>();
 
   constructor() {
     const seeds: EvacuationCenterRecord[] = [
@@ -2266,6 +2428,9 @@ export class InMemoryStore implements DataStore {
         this.households.delete(hhId);
         this.kitByHousehold.delete(hhId);
         this.checkinsByHousehold.delete(hhId);
+        for (const [krId, kr] of this.kitAssistanceRequests.entries()) {
+          if (kr.householdId === hhId) this.kitAssistanceRequests.delete(krId);
+        }
         for (const [sid, shelter] of this.shelters.entries()) {
           if (!shelter.isOfficial && shelter.createdByHouseholdId === hhId) {
             this.shelters.delete(sid);
@@ -2835,6 +3000,19 @@ export class InMemoryStore implements DataStore {
         };
       });
 
+    const allKitRequests = [...this.kitAssistanceRequests.values()]
+      .map((kr) => ({
+        ...kr,
+        householdName: this.households.get(kr.householdId)?.name ?? 'Household',
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const pendingKitAssistance = allKitRequests.filter(
+      (kr) =>
+        kr.status === 'pending' ||
+        kr.status === 'approved' ||
+        kr.status === 'ready_for_pickup',
+    ).length;
+
     return {
       counts: {
         households: realHouseholds.length,
@@ -2845,19 +3023,21 @@ export class InMemoryStore implements DataStore {
         checkinsNeedingHelp,
         evaluationsTotal: this.evaluations.length,
         activeAdvisories,
+        pendingKitAssistance,
       },
       households,
       recentCheckins: allCheckins.slice(0, 50),
       shelters: allShelters,
       advisories: allAdvisories,
       floodCorridors: await this.getFloodCorridors(),
+      kitAssistanceRequests: allKitRequests.slice(0, 50),
       auditLogs: this.auditLogs.slice(0, 60),
       systemHealth: {
         databaseConnected: true,
         dbLatencyMs: 1,
         pgVersion: 'in-memory',
-        rlsEnabledTables: 14,
-        totalTables: 14,
+        rlsEnabledTables: 15,
+        totalTables: 15,
         pushSubscribersCount: this.pushSubscriptions.size,
         rateLimitActive: true,
         auditLogCount: this.auditLogs.length,
@@ -3148,6 +3328,68 @@ export class InMemoryStore implements DataStore {
     }
     rec.endedAt = rec.endedAt ?? now;
     rec.updatedAt = now;
+    return { ...rec };
+  }
+
+  async createKitAssistanceRequest(input: {
+    householdId: string;
+    userId: string | null;
+    requesterName: string;
+    contactPhone: string;
+    district: string;
+    barangay: string;
+    budgetTier: string;
+    requestedItems: string[];
+    notes: string;
+  }): Promise<KitAssistanceRequestRecord> {
+    const now = new Date().toISOString();
+    const rec: KitAssistanceRequestRecord = {
+      id: randomUUID(),
+      householdId: input.householdId,
+      userId: input.userId,
+      requesterName: input.requesterName.slice(0, 100),
+      contactPhone: input.contactPhone.slice(0, 40),
+      district: input.district.slice(0, 80),
+      barangay: input.barangay.slice(0, 120),
+      budgetTier: input.budgetTier.slice(0, 32),
+      requestedItems: input.requestedItems.slice(0, 25),
+      notes: input.notes.slice(0, 500),
+      status: 'pending',
+      lguReply: '',
+      handledBy: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.kitAssistanceRequests.set(rec.id, rec);
+    return { ...rec };
+  }
+
+  async getKitAssistanceRequestsForHousehold(
+    householdId: string,
+    limit = 20,
+  ): Promise<KitAssistanceRequestRecord[]> {
+    const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
+    return [...this.kitAssistanceRequests.values()]
+      .filter((r) => r.householdId === householdId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, safeLimit)
+      .map((r) => ({ ...r }));
+  }
+
+  async updateKitAssistanceRequest(
+    id: string,
+    patch: {
+      status: KitAssistanceStatus;
+      lguReply: string;
+      handledBy: string;
+    },
+  ): Promise<KitAssistanceRequestRecord | null> {
+    const rec = this.kitAssistanceRequests.get(id);
+    if (!rec) return null;
+    rec.status = patch.status;
+    rec.lguReply = patch.lguReply.slice(0, 500);
+    rec.handledBy = patch.handledBy.slice(0, 100);
+    rec.updatedAt = new Date().toISOString();
     return { ...rec };
   }
 }

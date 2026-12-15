@@ -3457,6 +3457,446 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     );
   }
 
+  Color _kitReqStatusColor(String status, bool isDark) {
+    switch (status) {
+      case 'ready_for_pickup':
+        return isDark ? Colors.tealAccent : Colors.teal.shade700;
+      case 'approved':
+        return isDark ? Colors.lightBlue.shade200 : AppTheme.primaryAccent;
+      case 'fulfilled':
+        return AppTheme.safeGreen;
+      case 'declined':
+        return AppTheme.dangerRed;
+      default:
+        return AppTheme.warningAmber;
+    }
+  }
+
+  String _kitReqStatusLabel(String status) {
+    switch (status) {
+      case 'ready_for_pickup':
+        return 'Ready for Pickup';
+      case 'approved':
+        return 'Approved';
+      case 'fulfilled':
+        return 'Fulfilled';
+      case 'declined':
+        return 'Declined';
+      default:
+        return 'Pending';
+    }
+  }
+
+  Future<void> _showKitAssistanceRespondDialog(
+    Map<String, dynamic> req,
+  ) async {
+    final id = (req['id'] ?? '').toString();
+    if (id.isEmpty) return;
+    final currentStatus = (req['status'] ?? 'pending').toString();
+    String selectedStatus =
+        currentStatus == 'pending' ? 'ready_for_pickup' : currentStatus;
+    final replyCtrl = TextEditingController(
+      text: (req['lguReply'] ?? '').toString(),
+    );
+    bool saving = false;
+
+    const presets = [
+      (
+        label: 'Ready at Barangay Hall',
+        status: 'ready_for_pickup',
+        text:
+            'Approved! Claim your Go-Bag replenishment pack at your Barangay Hall (Mon–Fri, 9AM–4PM) with a valid Manila ID.',
+      ),
+      (
+        label: 'Manila DRRMO Pickup',
+        status: 'ready_for_pickup',
+        text:
+            'Ready for pickup at Manila DRRMO Operations Desk. Present your LifeCheckpoint Household Name & ID.',
+      ),
+      (
+        label: 'Fulfilled / Delivered',
+        status: 'fulfilled',
+        text:
+            'Replenishment kit delivered & verified by Barangay DRRM Committee (BDRRMC). Stay safe!',
+      ),
+    ];
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Respond to Barangay Kit Request'),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${req['householdName'] ?? 'Household'} • ${req['barangay'] ?? ''} (${req['district'] ?? 'Manila'})',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(selectedStatus),
+                    initialValue: selectedStatus,
+                    decoration: const InputDecoration(
+                      labelText: 'Request Status',
+                      isDense: true,
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'pending', child: Text('Pending')),
+                      DropdownMenuItem(value: 'approved', child: Text('Approved')),
+                      DropdownMenuItem(
+                        value: 'ready_for_pickup',
+                        child: Text('Ready for Pickup'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'fulfilled',
+                        child: Text('Fulfilled / Delivered'),
+                      ),
+                      DropdownMenuItem(value: 'declined', child: Text('Declined')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDialogState(() => selectedStatus = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    '1-Tap LGU Response Presets:',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: presets
+                        .map(
+                          (p) => ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text(
+                              p.label,
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                            onPressed: () {
+                              setDialogState(() {
+                                selectedStatus = p.status;
+                                replyCtrl.text = p.text;
+                              });
+                            },
+                          ),
+                        )
+                        .toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: replyCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Pickup / Coordination Message to Resident',
+                      hintText:
+                          'Enter pickup schedule, Barangay Hall desk, or guidance...',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              icon: saving
+                  ? const SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.send_rounded, size: 17),
+              label: const Text('Save & Notify'),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDialogState(() => saving = true);
+                      final auth = context.read<AuthProvider>();
+                      final res = await auth.updateAdminKitAssistance(
+                        id: id,
+                        status: selectedStatus,
+                        lguReply: replyCtrl.text.trim(),
+                        adminCode: _activeAdminCode.isNotEmpty
+                            ? _activeAdminCode
+                            : null,
+                      );
+                      if (!ctx.mounted) return;
+                      if (!res.ok) {
+                        setDialogState(() => saving = false);
+                        _showSnack(
+                          res.error ?? 'Could not update request.',
+                          isError: true,
+                        );
+                        return;
+                      }
+                      Navigator.pop(ctx);
+                      _showSnack(
+                        'Kit request updated (${_kitReqStatusLabel(selectedStatus)})${res.pushSent > 0 ? ' • Push sent!' : '.'}',
+                      );
+                      _loadOverview(silent: true);
+                    },
+            ),
+          ],
+        ),
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 350), replyCtrl.dispose);
+  }
+
+  Widget _buildKitAssistanceSection(
+    bool isDark,
+    Color headingColor,
+    Color subtleText,
+  ) {
+    final counts =
+        Map<String, dynamic>.from(_overview?['counts'] as Map? ?? {});
+    final pendingCount = ((counts['pendingKitAssistance'] ?? 0) as num).toInt();
+    final requests = (_overview?['kitAssistanceRequests'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: pendingCount > 0
+              ? Colors.teal.shade600.withAlpha(150)
+              : (isDark ? AppTheme.darkBorder : AppTheme.lightBorder),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.teal.withAlpha(isDark ? 45 : 20),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.inventory_rounded,
+                    size: 20,
+                    color: isDark ? Colors.tealAccent : Colors.teal.shade700,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Manila LGU / Barangay Go-Bag Kit Requests (${requests.length})',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                          color: headingColor,
+                        ),
+                      ),
+                      Text(
+                        'RA 10121 Sec. 21 (5% LDRRMF) replenishment & Vital Care Kit coordination',
+                        style: TextStyle(fontSize: 12, color: subtleText),
+                      ),
+                    ],
+                  ),
+                ),
+                if (pendingCount > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.teal.shade700,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      '$pendingCount active',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (requests.isEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                'No resident kit replenishment requests yet. Requests submitted from a resident\'s "What\'s Next?" Action Hub appear here in real time.',
+                style: TextStyle(fontSize: 12.5, color: subtleText),
+              ),
+            ] else ...[
+              const SizedBox(height: 10),
+              ...requests.take(8).map((req) {
+                final status = (req['status'] ?? 'pending').toString();
+                final sCol = _kitReqStatusColor(status, isDark);
+                final items = (req['requestedItems'] as List<dynamic>? ?? [])
+                    .map((e) => e.toString())
+                    .toList();
+                final phone = (req['contactPhone'] ?? '').toString().trim();
+                final tier = (req['budgetTier'] ?? 'budget').toString();
+                final notes = (req['notes'] ?? '').toString().trim();
+                final reply = (req['lguReply'] ?? '').toString().trim();
+                final createdAt =
+                    DateTime.tryParse((req['createdAt'] ?? '').toString());
+                return Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: isDark ? AppTheme.darkElevated : AppTheme.surfaceBg,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(color: sCol.withAlpha(110)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            '${req['householdName'] ?? 'Household'} (${req['requesterName'] ?? 'Resident'})',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: headingColor,
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: sCol.withAlpha(isDark ? 45 : 22),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              _kitReqStatusLabel(status),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: sCol,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.primaryAccent
+                                  .withAlpha(isDark ? 40 : 18),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              tier == 'budget'
+                                  ? 'Budget-Saver'
+                                  : (tier == 'comprehensive'
+                                      ? 'Comprehensive'
+                                      : 'Standard'),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? Colors.lightBlue.shade200
+                                    : AppTheme.primaryNavy,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${req['barangay'] ?? ''} • ${req['district'] ?? 'City of Manila'}${phone.isNotEmpty ? ' • $phone' : ''}${createdAt != null ? ' • ${DateFormat('MMM d, h:mm a').format(createdAt.toLocal())}' : ''}',
+                        style: TextStyle(fontSize: 12, color: subtleText),
+                      ),
+                      if (items.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Requested: ${items.join(', ')}',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: headingColor,
+                          ),
+                        ),
+                      ],
+                      if (notes.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          'Note: $notes',
+                          style: TextStyle(fontSize: 12, color: subtleText),
+                        ),
+                      ],
+                      if (reply.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'LGU Reply: $reply',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: sCol,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 36),
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                          ),
+                          icon: const Icon(Icons.reply_rounded, size: 16),
+                          label: Text(
+                            status == 'pending'
+                                ? 'Approve / Respond'
+                                : 'Update Status',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          onPressed: () => _showKitAssistanceRespondDialog(req),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildOverviewTab(bool isDark, Color headingColor, Color subtleText) {
     final counts =
         Map<String, dynamic>.from(_overview?['counts'] as Map? ?? {});
@@ -3901,6 +4341,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
                 ),
               ),
             ),
+            const SizedBox(height: 12),
+            // Manila LGU / Barangay Go-Bag Kit Assistance Requests (RA 10121 Sec. 21)
+            _buildKitAssistanceSection(isDark, headingColor, subtleText),
             const SizedBox(height: 20),
             Wrap(
               spacing: 8,

@@ -461,6 +461,14 @@ class AuthProvider extends ChangeNotifier {
           body: m.payload,
         );
         break;
+      case 'request_kit_assistance':
+        res = await _api.request(
+          'POST',
+          '/kit-assistance',
+          token: _token,
+          body: m.payload,
+        );
+        break;
       default:
         return (sent: true, networkError: false, authError: false);
     }
@@ -1407,6 +1415,117 @@ class AuthProvider extends ChangeNotifier {
       body: {'reason': reason},
     );
     return res.ok;
+  }
+
+  Future<
+      ({
+        bool ok,
+        bool queuedOffline,
+        Map<String, dynamic>? request,
+        String? error,
+      })> submitKitAssistanceRequest({
+    required String district,
+    required String barangay,
+    required String contactPhone,
+    required String budgetTier,
+    required List<String> requestedItems,
+    String notes = '',
+  }) async {
+    if (!isAuthenticated) {
+      return (
+        ok: false,
+        queuedOffline: false,
+        request: null,
+        error: 'Sign in first so Manila DRRMO / your Barangay can send pickup updates.',
+      );
+    }
+    final payload = <String, dynamic>{
+      'district': district.trim(),
+      'barangay': barangay.trim(),
+      'contactPhone': contactPhone.trim(),
+      'budgetTier': budgetTier.trim(),
+      'requestedItems': requestedItems,
+      'notes': notes.trim(),
+    };
+    if (!hasCloudEndpoint || !isDeviceOnline()) {
+      await _queue.enqueue('request_kit_assistance', payload);
+      notifyListeners();
+      return (ok: true, queuedOffline: true, request: null, error: null);
+    }
+    final res = await _api.request(
+      'POST',
+      '/kit-assistance',
+      token: _token,
+      body: payload,
+    );
+    if (res.ok && res.data?['request'] is Map) {
+      return (
+        ok: true,
+        queuedOffline: false,
+        request: Map<String, dynamic>.from(res.data!['request'] as Map),
+        error: null,
+      );
+    }
+    if (res.isNetworkError || res.statusCode >= 500) {
+      await _queue.enqueue('request_kit_assistance', payload);
+      notifyListeners();
+      return (ok: true, queuedOffline: true, request: null, error: null);
+    }
+    return (
+      ok: false,
+      queuedOffline: false,
+      request: null,
+      error: res.error ?? 'Could not submit Barangay kit assistance request.',
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> fetchHouseholdKitAssistance() async {
+    if (!isAuthenticated || isAdmin || !hasCloudEndpoint || !isDeviceOnline()) {
+      return const [];
+    }
+    final res = await _api.request('GET', '/kit-assistance', token: _token);
+    if (res.ok && res.data?['requests'] is List) {
+      return (res.data!['requests'] as List<dynamic>)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  Future<({bool ok, Map<String, dynamic>? request, int pushSent, String? error})>
+      updateAdminKitAssistance({
+    required String id,
+    required String status,
+    required String lguReply,
+    String? adminCode,
+  }) async {
+    final res = await _api.request(
+      'PATCH',
+      '/admin/kit-assistance/${Uri.encodeComponent(id)}',
+      token: _token,
+      headers: adminCode != null && adminCode.trim().isNotEmpty
+          ? {'x-admin-code': adminCode.trim()}
+          : null,
+      body: {
+        'status': status,
+        'lguReply': lguReply.trim(),
+      },
+    );
+    if (res.ok && res.data?['request'] is Map) {
+      return (
+        ok: true,
+        request: Map<String, dynamic>.from(res.data!['request'] as Map),
+        pushSent: ((res.data?['pushSent'] ?? 0) as num).toInt(),
+        error: null,
+      );
+    }
+    return (
+      ok: false,
+      request: null,
+      pushSent: 0,
+      error: res.error ?? 'Could not update kit assistance request.',
+    );
   }
 
   Future<void> _applyAuthPayload(Map<String, dynamic> data) async {

@@ -95,6 +95,7 @@ export async function ensureSchema(): Promise<SqlClient> {
             to_regclass('public.api_rate_limits') AS has_rate_limits,
             to_regclass('public.admin_audit_logs') AS has_audit_logs,
             to_regclass('public.voice_calls') AS has_voice_calls,
+            to_regclass('public.kit_assistance_requests') AS has_kit_assistance,
             EXISTS (
               SELECT 1 FROM information_schema.columns
               WHERE table_schema = 'public'
@@ -135,6 +136,7 @@ export async function ensureSchema(): Promise<SqlClient> {
           c0?.has_rate_limits &&
           c0?.has_audit_logs &&
           c0?.has_voice_calls &&
+          c0?.has_kit_assistance &&
           c0?.has_auth_hardening_cols &&
           c0?.has_occupancy_col &&
           c0?.has_eval_role_col &&
@@ -155,6 +157,7 @@ export async function ensureSchema(): Promise<SqlClient> {
                 to_regclass('public.api_rate_limits') AS has_rate_limits,
                 to_regclass('public.admin_audit_logs') AS has_audit_logs,
                 to_regclass('public.voice_calls') AS has_voice_calls,
+                to_regclass('public.kit_assistance_requests') AS has_kit_assistance,
                 EXISTS (
                   SELECT 1 FROM information_schema.columns
                   WHERE table_schema = 'public'
@@ -244,6 +247,9 @@ export async function ensureSchema(): Promise<SqlClient> {
               }
               if (!check[0]?.has_voice_calls) {
                 await ensureVoiceCallsTable(q);
+              }
+              if (!check[0]?.has_kit_assistance) {
+                await ensureKitAssistanceTable(q);
               }
               await syncOfficialShelterCoordinates(q);
             }
@@ -412,6 +418,38 @@ async function ensureVoiceCallsTable(sql: SqlClient): Promise<void> {
   await sql`CREATE INDEX IF NOT EXISTS idx_voice_calls_created ON voice_calls (created_at DESC)`;
   await sql`ALTER TABLE voice_calls ENABLE ROW LEVEL SECURITY`;
   await safeRevokeTable(sql, 'voice_calls');
+}
+
+async function ensureKitAssistanceTable(sql: SqlClient): Promise<void> {
+  await sql`
+    CREATE TABLE IF NOT EXISTS kit_assistance_requests (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      household_id UUID NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+      user_id UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+      requester_name TEXT NOT NULL DEFAULT 'Household Member',
+      contact_phone TEXT NOT NULL DEFAULT '',
+      district TEXT NOT NULL DEFAULT 'City of Manila',
+      barangay TEXT NOT NULL DEFAULT '',
+      budget_tier TEXT NOT NULL DEFAULT 'budget',
+      requested_items JSONB NOT NULL DEFAULT '[]'::jsonb,
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'ready_for_pickup', 'fulfilled', 'declined')),
+      lgu_reply TEXT NOT NULL DEFAULT '',
+      handled_by TEXT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_kit_assistance_household_created
+    ON kit_assistance_requests (household_id, created_at DESC)
+  `;
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_kit_assistance_status_created
+    ON kit_assistance_requests (status, created_at DESC)
+  `;
+  await sql`ALTER TABLE kit_assistance_requests ENABLE ROW LEVEL SECURITY`;
+  await safeRevokeTable(sql, 'kit_assistance_requests');
 }
 
 async function runBootstrap(sql: SqlClient): Promise<void> {
@@ -593,6 +631,7 @@ async function runBootstrap(sql: SqlClient): Promise<void> {
   await ensureRateLimitsTable(sql);
   await ensureAdminAuditTable(sql);
   await ensureVoiceCallsTable(sql);
+  await ensureKitAssistanceTable(sql);
 
   await sql`
     INSERT INTO evacuation_centers (

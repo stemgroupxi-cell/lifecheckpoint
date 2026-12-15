@@ -27,7 +27,7 @@ class AppStrings {
   String get readinessAudit =>
       fil ? 'Pagsusuri at Feedback' : 'Readiness & Feedback';
   String get householdPlan =>
-      fil ? 'Plano ng Pamilya' : 'Family Plan';
+      fil ? 'Plano sa Paglikas' : 'Evacuation Plan';
   String get disasterGuides =>
       fil ? 'Gabay sa Sakuna' : 'Disaster Guides';
 

@@ -71,6 +71,16 @@ external JSPromise<JSString> _jsPickTextFile(String accept);
 @JS('__lcGetPwaCacheStatus')
 external JSPromise<JSString> _jsGetPwaCacheStatus();
 
+@JS('__lcSupportsCameraBarcode')
+external bool _jsSupportsCameraBarcode();
+
+@JS('__lcScanBarcode')
+external JSPromise<JSString> _jsScanBarcode(
+  String title,
+  String hint,
+  String cancelLabel,
+);
+
 bool isDeviceOnline() {
   try {
     return web.window.navigator.onLine;
@@ -328,5 +338,39 @@ Future<({bool active, String version, int assetCount})>
     return (active: false, version: '', assetCount: 0);
   } catch (_) {
     return (active: false, version: '', assetCount: 0);
+  }
+}
+
+bool supportsCameraBarcodeScanner() {
+  try {
+    return _jsSupportsCameraBarcode();
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<({bool ok, String code, String format, String error})>
+    scanBarcodeWithCamera({
+  String title = 'Scan Go-Bag Item Barcode',
+  String hint = 'Point rear camera at any grocery or medicine barcode',
+  String cancelLabel = 'Cancel / Type Manually',
+}) async {
+  try {
+    final raw = (await _jsScanBarcode(title, hint, cancelLabel).toDart).toDart;
+    if (raw.isEmpty) {
+      return (ok: false, code: '', format: '', error: 'cancelled');
+    }
+    final decoded = jsonDecode(raw);
+    if (decoded is Map) {
+      return (
+        ok: decoded['ok'] == true,
+        code: (decoded['code'] ?? '').toString(),
+        format: (decoded['format'] ?? '').toString(),
+        error: (decoded['error'] ?? '').toString(),
+      );
+    }
+    return (ok: false, code: '', format: '', error: 'scan_failed');
+  } catch (_) {
+    return (ok: false, code: '', format: '', error: 'scan_failed');
   }
 }

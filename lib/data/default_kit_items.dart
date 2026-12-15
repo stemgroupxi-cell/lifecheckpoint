@@ -222,14 +222,14 @@ List<KitItem> getDefaultKitItems() {
     // 5. Sanitation & Hygiene
     KitItem(
       id: 'n95_masks',
-      name: 'N95 / KN95 Face Masks (Ashfall & Smoke Protection)',
+      name: 'N95 / KN95 Face Masks (Smoke & Dust Protection)',
       category: KitCategory.sanitationAndHygiene,
       quantity: 0,
       targetQuantity: 6,
       unit: 'pcs',
       expirationDate: null,
       isPacked: false,
-      notes: 'Essential during volcanic ash or fire smoke.',
+      notes: 'Essential during fires, heavy dust, or crowded shelters.',
       lastUpdated: untouched,
     ),
     KitItem(
@@ -480,14 +480,14 @@ List<KitItem> getDemoSampleKitItems() {
     ),
     KitItem(
       id: 'n95_masks',
-      name: 'N95 / KN95 Face Masks (Ashfall & Smoke Protection)',
+      name: 'N95 / KN95 Face Masks (Smoke & Dust Protection)',
       category: KitCategory.sanitationAndHygiene,
       quantity: 6,
       targetQuantity: 6,
       unit: 'pcs',
       expirationDate: now.add(const Duration(days: 400)),
       isPacked: true,
-      notes: 'Essential during volcanic ash or fire smoke.',
+      notes: 'Essential during fires, heavy dust, or crowded shelters.',
     ),
     KitItem(
       id: 'wet_wipes',
@@ -641,10 +641,10 @@ const Map<String, ({String nameEn, String nameFil, String notesEn, String notesF
     notesFil: 'Hindi gagana ang ATM at e-wallet kapag brownout o walang signal.',
   ),
   'n95_masks': (
-    nameEn: 'N95 / KN95 Face Masks (Ashfall & Smoke Protection)',
-    nameFil: 'N95 / KN95 Face Masks (Proteksyon sa Abo at Usok)',
-    notesEn: 'Essential during volcanic ash or fire smoke.',
-    notesFil: 'Mahalaga kapag may ashfall ng bulkan o makapal na usok.',
+    nameEn: 'N95 / KN95 Face Masks (Smoke & Dust Protection)',
+    nameFil: 'N95 / KN95 Face Masks (Proteksyon sa Usok at Alikabok)',
+    notesEn: 'Essential during fires, heavy dust, or crowded shelters.',
+    notesFil: 'Mahalaga kapag may sunog, makapal na usok, o siksikang shelter.',
   ),
   'wet_wipes': (
     nameEn: 'Antibacterial Wet Wipes & Toilet Paper',

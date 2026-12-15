@@ -37,7 +37,7 @@ void main() {
     // Navigate to Safety Hub tab
     await tester.tap(find.text('Safety'));
     await tester.pumpAndSettle();
-    expect(find.text('Safety, Hotlines & Plan'), findsOneWidget);
+    expect(find.text('Safety, Hotlines & Evac Plan'), findsOneWidget);
 
     // Return to Home tab and toggle EN -> FIL
     await tester.tap(find.text('Home'));
@@ -58,7 +58,7 @@ void main() {
   });
 
   testWidgets(
-      'Mobile Family Plan stays visible and editable when soft keyboard opens',
+      'Mobile Evacuation Plan stays visible and editable when soft keyboard opens',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     tester.view.physicalSize = const Size(360, 740);
@@ -72,10 +72,10 @@ void main() {
     await tester.pumpWidget(const LifeCheckpointApp());
     await tester.pumpAndSettle();
 
-    // Navigate to Safety -> Family Plan
+    // Navigate to Safety -> Evac Plan
     await tester.tap(find.text('Safety'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Family Plan'));
+    await tester.tap(find.text('Evac Plan'));
     await tester.pumpAndSettle();
 
     // Simulate mobile soft keyboard opening (320px bottom inset)
