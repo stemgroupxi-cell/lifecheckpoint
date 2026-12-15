@@ -1254,12 +1254,14 @@
       }
     };
 
-    // Real Offline Camera Barcode & QR Scanner (native BarcodeDetector + getUserMedia)
+    // Universal Offline Camera Barcode Scanner (iOS Safari + Android Chrome + Desktop)
+    // Uses native BarcodeDetector when available, and a built-in zero-dependency
+    // pure-JS EAN-13 / UPC-A / EAN-8 multi-scanline decoder on iOS Safari & Firefox,
+    // plus a native Snap Photo fallback for close-up macro barcodes.
     window.__lcSupportsCameraBarcode = function () {
       try {
         return !!(
           typeof window !== 'undefined' &&
-          'BarcodeDetector' in window &&
           navigator.mediaDevices &&
           navigator.mediaDevices.getUserMedia
         );
@@ -1268,6 +1270,243 @@
       }
     };
 
+    window.__lcDecodeEanCanvas = (function () {
+      var L_CODES = [
+        [3, 2, 1, 1], [2, 2, 2, 1], [2, 1, 2, 2], [1, 4, 1, 1], [1, 1, 3, 2],
+        [1, 2, 3, 1], [1, 1, 1, 4], [1, 3, 1, 2], [1, 2, 1, 3], [3, 1, 1, 2]
+      ];
+      var G_CODES = [
+        [1, 1, 2, 3], [1, 2, 2, 2], [2, 2, 1, 2], [1, 1, 4, 1], [2, 3, 1, 1],
+        [1, 3, 2, 1], [4, 1, 1, 1], [2, 1, 3, 1], [3, 1, 2, 1], [2, 1, 1, 3]
+      ];
+      var PARITY_MAP = {
+        'LLLLLL': '0', 'LLGLGG': '1', 'LLGGLG': '2', 'LLGGGL': '3', 'LGLLGG': '4',
+        'LGGLLG': '5', 'LGGGLL': '6', 'LGLGLG': '7', 'LGLGGL': '8', 'LGGLGL': '9'
+      };
+
+      function matchDigit(r0, r1, r2, r3, allowG) {
+        var total = r0 + r1 + r2 + r3;
+        if (total <= 0) return null;
+        var s = 7.0 / total;
+        var n0 = r0 * s, n1 = r1 * s, n2 = r2 * s, n3 = r3 * s;
+        var e1 = n0 + n1, e2 = n1 + n2;
+        var bestDigit = -1, bestParity = 'L', bestErr = 999;
+        for (var d = 0; d < 10; d++) {
+          var lc = L_CODES[d];
+          var errL =
+            Math.abs(n0 - lc[0]) + Math.abs(n1 - lc[1]) +
+            Math.abs(n2 - lc[2]) + Math.abs(n3 - lc[3]) +
+            Math.abs(e1 - (lc[0] + lc[1])) * 0.75 +
+            Math.abs(e2 - (lc[1] + lc[2])) * 0.75;
+          if (errL < bestErr) {
+            bestErr = errL;
+            bestDigit = d;
+            bestParity = 'L';
+          }
+          if (allowG) {
+            var gc = G_CODES[d];
+            var errG =
+              Math.abs(n0 - gc[0]) + Math.abs(n1 - gc[1]) +
+              Math.abs(n2 - gc[2]) + Math.abs(n3 - gc[3]) +
+              Math.abs(e1 - (gc[0] + gc[1])) * 0.75 +
+              Math.abs(e2 - (gc[1] + gc[2])) * 0.75;
+            if (errG < bestErr) {
+              bestErr = errG;
+              bestDigit = d;
+              bestParity = 'G';
+            }
+          }
+        }
+        if (bestErr > 1.45) return null;
+        return { digit: bestDigit, parity: bestParity, err: bestErr };
+      }
+
+      function validEan13(code) {
+        if (!code || code.length !== 13) return false;
+        var sum = 0;
+        for (var i = 0; i < 13; i++) {
+          var d = code.charCodeAt(i) - 48;
+          if (d < 0 || d > 9) return false;
+          sum += (i % 2 === 0) ? d : d * 3;
+        }
+        return (sum % 10) === 0;
+      }
+
+      function validEan8(code) {
+        if (!code || code.length !== 8) return false;
+        var sum = 0;
+        for (var i = 0; i < 8; i++) {
+          var d = code.charCodeAt(i) - 48;
+          if (d < 0 || d > 9) return false;
+          sum += (i % 2 === 0) ? d * 3 : d;
+        }
+        return (sum % 10) === 0;
+      }
+
+      function decodeRuns(runs, isDark) {
+        var len = runs.length;
+        for (var i = 1; i <= len - 43; i++) {
+          if (!isDark[i]) continue; // Start guard must begin with a dark bar
+          var g0 = runs[i], g1 = runs[i + 1], g2 = runs[i + 2];
+          var u = (g0 + g1 + g2) / 3.0;
+          if (u < 0.9) continue;
+          if (g0 < u * 0.45 || g0 > u * 1.75 || g1 < u * 0.45 || g1 > u * 1.75 || g2 < u * 0.45 || g2 > u * 1.75) {
+            continue;
+          }
+          if (runs[i - 1] < u * 2.2) continue; // Quiet zone before start guard
+
+          // Try EAN-13 / UPC-A (59 runs: 3 start + 24 left + 5 center + 24 right + 3 end)
+          if (i + 59 <= len) {
+            var cIdx = i + 27;
+            var cu = (runs[cIdx] + runs[cIdx + 1] + runs[cIdx + 2] + runs[cIdx + 3] + runs[cIdx + 4]) / 5.0;
+            var eIdx = i + 56;
+            var eu = (runs[eIdx] + runs[eIdx + 1] + runs[eIdx + 2]) / 3.0;
+            if (cu >= u * 0.5 && cu <= u * 2.0 && eu >= u * 0.5 && eu <= u * 2.0) {
+              var ok = true;
+              var parities = '';
+              var digits = '';
+              var totalErr = 0;
+              for (var d = 0; d < 6; d++) {
+                var off = i + 3 + d * 4;
+                var m = matchDigit(runs[off], runs[off + 1], runs[off + 2], runs[off + 3], true);
+                if (!m) { ok = false; break; }
+                parities += m.parity;
+                digits += String(m.digit);
+                totalErr += m.err;
+              }
+              if (ok && PARITY_MAP[parities] !== undefined) {
+                var firstDigit = PARITY_MAP[parities];
+                for (var r = 0; r < 6; r++) {
+                  var roff = i + 32 + r * 4;
+                  var rm = matchDigit(runs[roff], runs[roff + 1], runs[roff + 2], runs[roff + 3], false);
+                  if (!rm) { ok = false; break; }
+                  digits += String(rm.digit);
+                  totalErr += rm.err;
+                }
+                if (ok && totalErr < 10.5) {
+                  var full13 = firstDigit + digits;
+                  if (validEan13(full13)) {
+                    return { code: full13, format: firstDigit === '0' ? 'upc_a' : 'ean_13' };
+                  }
+                }
+              }
+            }
+          }
+
+          // Try EAN-8 (43 runs: 3 start + 16 left + 5 center + 16 right + 3 end)
+          if (i + 43 <= len) {
+            var c8 = i + 19;
+            var cu8 = (runs[c8] + runs[c8 + 1] + runs[c8 + 2] + runs[c8 + 3] + runs[c8 + 4]) / 5.0;
+            var e8 = i + 40;
+            var eu8 = (runs[e8] + runs[e8 + 1] + runs[e8 + 2]) / 3.0;
+            if (cu8 >= u * 0.5 && cu8 <= u * 2.0 && eu8 >= u * 0.5 && eu8 <= u * 2.0) {
+              var ok8 = true;
+              var d8 = '';
+              var err8 = 0;
+              for (var a = 0; a < 4; a++) {
+                var o1 = i + 3 + a * 4;
+                var m1 = matchDigit(runs[o1], runs[o1 + 1], runs[o1 + 2], runs[o1 + 3], false);
+                if (!m1) { ok8 = false; break; }
+                d8 += String(m1.digit);
+                err8 += m1.err;
+              }
+              if (ok8) {
+                for (var b = 0; b < 4; b++) {
+                  var o2 = i + 24 + b * 4;
+                  var m2 = matchDigit(runs[o2], runs[o2 + 1], runs[o2 + 2], runs[o2 + 3], false);
+                  if (!m2) { ok8 = false; break; }
+                  d8 += String(m2.digit);
+                  err8 += m2.err;
+                }
+              }
+              if (ok8 && err8 < 7.0 && validEan8(d8)) {
+                return { code: d8, format: 'ean_8' };
+              }
+            }
+          }
+        }
+        return null;
+      }
+
+      function decodeGrayLine(gray, w) {
+        // Prefix sum for fast O(w) local adaptive thresholding (handles glare & curved cans)
+        var prefix = new Float32Array(w + 1);
+        for (var x = 0; x < w; x++) prefix[x + 1] = prefix[x] + gray[x];
+        var rad = Math.max(14, Math.min(48, Math.floor(w / 22)));
+        var biases = [4, 10, -2];
+        for (var bi = 0; bi < biases.length; bi++) {
+          var bias = biases[bi];
+          var runs = [];
+          var isDark = [];
+          var curDark = false;
+          var curLen = 0;
+          for (var i = 0; i < w; i++) {
+            var x0 = i - rad; if (x0 < 0) x0 = 0;
+            var x1 = i + rad + 1; if (x1 > w) x1 = w;
+            var localMean = (prefix[x1] - prefix[x0]) / (x1 - x0);
+            var dark = gray[i] < (localMean - bias);
+            if (i === 0) {
+              curDark = dark;
+              curLen = 1;
+            } else if (dark === curDark) {
+              curLen++;
+            } else {
+              runs.push(curLen);
+              isDark.push(curDark);
+              curDark = dark;
+              curLen = 1;
+            }
+          }
+          if (curLen > 0) {
+            runs.push(curLen);
+            isDark.push(curDark);
+          }
+          if (runs.length < 43) continue;
+          var fwd = decodeRuns(runs, isDark);
+          if (fwd) return fwd;
+          // Upside-down barcode support
+          var revRuns = runs.slice().reverse();
+          var revDark = isDark.slice().reverse();
+          var rev = decodeRuns(revRuns, revDark);
+          if (rev) return rev;
+        }
+        return null;
+      }
+
+      return function (ctx, w, h, lineCount) {
+        if (!w || !h || w < 120 || h < 20) return null;
+        var img = ctx.getImageData(0, 0, w, h).data;
+        var lines = lineCount || 9;
+        var gray = new Float32Array(w);
+        var hits = {};
+        var firstHit = null;
+        for (var li = 0; li < lines; li++) {
+          var y = Math.floor(h * (0.14 + (0.72 * li) / Math.max(1, lines - 1)));
+          if (y < 1) y = 1;
+          if (y >= h - 1) y = h - 2;
+          var rowPrev = (y - 1) * w * 4;
+          var rowCur = y * w * 4;
+          var rowNext = (y + 1) * w * 4;
+          for (var x = 0; x < w; x++) {
+            var o = x * 4;
+            var l0 = img[rowPrev + o] * 0.299 + img[rowPrev + o + 1] * 0.587 + img[rowPrev + o + 2] * 0.114;
+            var l1 = img[rowCur + o] * 0.299 + img[rowCur + o + 1] * 0.587 + img[rowCur + o + 2] * 0.114;
+            var l2 = img[rowNext + o] * 0.299 + img[rowNext + o + 1] * 0.587 + img[rowNext + o + 2] * 0.114;
+            gray[x] = (l0 + l1 * 2.0 + l2) * 0.25;
+          }
+          var found = decodeGrayLine(gray, w);
+          if (found) {
+            if (!firstHit) firstHit = found;
+            hits[found.code] = (hits[found.code] || 0) + 1;
+            if (hits[found.code] >= 2) {
+              return { code: found.code, format: found.format, confident: true };
+            }
+          }
+        }
+        return firstHit ? { code: firstHit.code, format: firstHit.format, confident: false } : null;
+      };
+    })();
+
     window.__lcScanBarcode = function (titleText, hintText, cancelText) {
       return new Promise(async function (resolve) {
         var settled = false;
@@ -1275,6 +1514,8 @@
         var rafId = 0;
         var overlay = null;
         var lastTick = 0;
+        var lastCandidate = '';
+        var lastCandidateAt = 0;
 
         function finish(payload) {
           if (settled) return;
@@ -1304,51 +1545,65 @@
             finish({ ok: false, code: '', format: '', error: 'no_camera' });
             return;
           }
-          if (!('BarcodeDetector' in window)) {
-            finish({ ok: false, code: '', format: '', error: 'unsupported_detector' });
-            return;
-          }
           if (window.__lcStopCameraTorch) window.__lcStopCameraTorch();
 
-          var formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code'];
-          if (window.BarcodeDetector.getSupportedFormats) {
+          // Request rear camera IMMEDIATELY on user gesture (critical for iOS Safari)
+          var attempts = [
+            { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+            { video: { facingMode: 'environment' }, audio: false },
+            { video: true, audio: false }
+          ];
+          var lastCamErr = null;
+          for (var ai = 0; ai < attempts.length; ai++) {
             try {
-              var supported = await window.BarcodeDetector.getSupportedFormats();
-              var filtered = formats.filter(function (f) { return supported.indexOf(f) !== -1; });
-              if (filtered.length > 0) formats = filtered;
-            } catch (_) {}
-          }
-          var detector = new window.BarcodeDetector({ formats: formats });
-
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({
-              video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-              audio: false,
-            });
-          } catch (camErr) {
-            var name = (camErr && camErr.name) || '';
-            if (name === 'NotAllowedError' || name === 'SecurityError') {
-              finish({ ok: false, code: '', format: '', error: 'permission_denied' });
-            } else {
-              finish({ ok: false, code: '', format: '', error: 'no_camera' });
+              stream = await navigator.mediaDevices.getUserMedia(attempts[ai]);
+              break;
+            } catch (camErr) {
+              lastCamErr = camErr;
+              var en = (camErr && camErr.name) || '';
+              if (en === 'NotAllowedError' || en === 'PermissionDeniedError' || en === 'SecurityError') {
+                finish({ ok: false, code: '', format: '', error: 'permission_denied' });
+                return;
+              }
             }
+          }
+          if (!stream) {
+            finish({ ok: false, code: '', format: '', error: 'no_camera' });
             return;
+          }
+
+          // Optional fast native BarcodeDetector (Android / Desktop Chrome); null on iOS Safari -> uses built-in canvas EAN decoder
+          var detector = null;
+          if ('BarcodeDetector' in window) {
+            try {
+              var formats = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code'];
+              if (window.BarcodeDetector.getSupportedFormats) {
+                try {
+                  var supported = await window.BarcodeDetector.getSupportedFormats();
+                  var filtered = formats.filter(function (f) { return supported.indexOf(f) !== -1; });
+                  if (filtered.length > 0) formats = filtered;
+                } catch (_) {}
+              }
+              detector = new window.BarcodeDetector({ formats: formats });
+            } catch (_) {
+              detector = null;
+            }
           }
 
           overlay = document.createElement('div');
           overlay.id = 'lc-barcode-overlay';
           overlay.style.cssText =
-            'position:fixed;inset:0;z-index:999999;background:rgba(10,16,30,0.96);' +
+            'position:fixed;inset:0;z-index:999999;background:rgba(10,16,30,0.97);' +
             'display:flex;flex-direction:column;align-items:center;justify-content:center;' +
             'padding:18px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#fff;';
 
           var header = document.createElement('div');
-          header.style.cssText = 'text-align:center;margin-bottom:14px;max-width:440px;';
+          header.style.cssText = 'text-align:center;margin-bottom:12px;max-width:440px;';
           var hTitle = document.createElement('div');
           hTitle.textContent = titleText || 'Scan Go-Bag Item Barcode';
           hTitle.style.cssText = 'font-size:18px;font-weight:800;margin-bottom:4px;';
           var hSub = document.createElement('div');
-          hSub.textContent = hintText || 'Point rear camera at any grocery or medicine barcode';
+          hSub.textContent = hintText || 'Hold barcode flat inside the green box (15–25 cm away)';
           hSub.style.cssText = 'font-size:13px;color:#cbd5e1;line-height:1.35;';
           header.appendChild(hTitle);
           header.appendChild(hSub);
@@ -1361,7 +1616,9 @@
             'box-shadow:0 18px 40px rgba(0,0,0,0.55);';
 
           var video = document.createElement('video');
-          video.setAttribute('playsinline', 'true');
+          video.setAttribute('playsinline', '');
+          video.setAttribute('webkit-playsinline', '');
+          video.setAttribute('muted', '');
           video.muted = true;
           video.autoplay = true;
           video.srcObject = stream;
@@ -1370,29 +1627,110 @@
 
           var reticle = document.createElement('div');
           reticle.style.cssText =
-            'position:absolute;left:12%;right:12%;top:28%;bottom:28%;' +
+            'position:absolute;left:10%;right:10%;top:26%;bottom:26%;' +
             'border:2.5px solid #22c55e;border-radius:12px;' +
             'box-shadow:0 0 0 9999px rgba(0,0,0,0.34);pointer-events:none;';
           var beam = document.createElement('div');
           beam.style.cssText =
-            'position:absolute;left:6%;right:6%;top:50%;height:2px;background:#ef4444;' +
+            'position:absolute;left:5%;right:5%;top:50%;height:2px;background:#ef4444;' +
             'box-shadow:0 0 10px #ef4444;';
           reticle.appendChild(beam);
           frameWrap.appendChild(reticle);
           overlay.appendChild(frameWrap);
 
+          var statusPill = document.createElement('div');
+          statusPill.textContent = detector
+            ? 'Live camera active — scanning...'
+            : 'iOS/Safari Live EAN Scanner active — hold barcode steady';
+          statusPill.style.cssText =
+            'margin-top:10px;font-size:12px;font-weight:700;color:#86efac;' +
+            'background:rgba(34,197,94,0.16);border:1px solid rgba(34,197,94,0.4);' +
+            'padding:5px 12px;border-radius:99px;text-align:center;';
+          overlay.appendChild(statusPill);
+
           var btnRow = document.createElement('div');
-          btnRow.style.cssText = 'margin-top:16px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center;';
+          btnRow.style.cssText = 'margin-top:14px;display:flex;gap:10px;flex-wrap:wrap;justify-content:center;';
+
+          // Native Snap Photo button (great for iPhone macro close-up autofocus!)
+          var photoInput = document.createElement('input');
+          photoInput.type = 'file';
+          photoInput.accept = 'image/*';
+          photoInput.setAttribute('capture', 'environment');
+          photoInput.style.display = 'none';
+          photoInput.onchange = function () {
+            var file = photoInput.files && photoInput.files[0];
+            if (!file) return;
+            statusPill.textContent = 'Reading barcode from photo...';
+            var reader = new FileReader();
+            reader.onload = function () {
+              var img = new Image();
+              img.onload = async function () {
+                try {
+                  if (detector) {
+                    var dc = await detector.detect(img);
+                    if (dc && dc.length > 0 && dc[0].rawValue) {
+                      try { if (window.__lcPlayAlertChime) window.__lcPlayAlertChime(false); } catch (_) {}
+                      finish({ ok: true, code: String(dc[0].rawValue).trim(), format: String(dc[0].format || ''), error: '' });
+                      return;
+                    }
+                  }
+                } catch (_) {}
+                // Try horizontal AND 90-deg rotated photo decoding
+                var pc = document.createElement('canvas');
+                var pctx = pc.getContext('2d', { willReadFrequently: true });
+                var scale = Math.min(1.0, 1200 / Math.max(img.width, img.height));
+                var pw = Math.max(160, Math.round(img.width * scale));
+                var ph = Math.max(120, Math.round(img.height * scale));
+                pc.width = pw;
+                pc.height = ph;
+                pctx.drawImage(img, 0, 0, pw, ph);
+                var res = window.__lcDecodeEanCanvas(pctx, pw, ph, 19);
+                if (!res) {
+                  pc.width = ph;
+                  pc.height = pw;
+                  pctx.save();
+                  pctx.translate(ph / 2, pw / 2);
+                  pctx.rotate(Math.PI / 2);
+                  pctx.drawImage(img, -pw / 2, -ph / 2, pw, ph);
+                  pctx.restore();
+                  res = window.__lcDecodeEanCanvas(pctx, ph, pw, 19);
+                }
+                if (res && res.code) {
+                  try { if (window.__lcPlayAlertChime) window.__lcPlayAlertChime(false); } catch (_) {}
+                  finish({ ok: true, code: res.code, format: res.format, error: '' });
+                } else {
+                  statusPill.textContent = 'No barcode found in photo — try holding closer or brighter light';
+                  statusPill.style.color = '#fde047';
+                }
+              };
+              img.src = String(reader.result || '');
+            };
+            reader.readAsDataURL(file);
+          };
+
+          var snapBtn = document.createElement('button');
+          snapBtn.type = 'button';
+          snapBtn.textContent = 'Snap Photo (Macro)';
+          snapBtn.style.cssText =
+            'padding:11px 16px;border-radius:12px;border:1px solid rgba(56,189,248,0.6);' +
+            'background:rgba(37,99,235,0.35);color:#fff;font-size:13.5px;font-weight:700;cursor:pointer;';
+          snapBtn.onclick = function () {
+            photoInput.value = '';
+            photoInput.click();
+          };
+          btnRow.appendChild(snapBtn);
+
           var cancelBtn = document.createElement('button');
           cancelBtn.type = 'button';
           cancelBtn.textContent = cancelText || 'Cancel / Type Manually';
           cancelBtn.style.cssText =
-            'padding:11px 20px;border-radius:12px;border:1px solid rgba(255,255,255,0.28);' +
-            'background:rgba(255,255,255,0.12);color:#fff;font-size:14px;font-weight:700;cursor:pointer;';
+            'padding:11px 18px;border-radius:12px;border:1px solid rgba(255,255,255,0.28);' +
+            'background:rgba(255,255,255,0.12);color:#fff;font-size:13.5px;font-weight:700;cursor:pointer;';
           cancelBtn.onclick = function () {
             finish({ ok: false, code: '', format: '', error: 'cancelled' });
           };
           btnRow.appendChild(cancelBtn);
+          overlay.appendChild(photoInput);
           overlay.appendChild(btnRow);
 
           document.body.appendChild(overlay);
@@ -1400,29 +1738,62 @@
 
           try { await video.play(); } catch (_) {}
 
+          var scanCanvas = document.createElement('canvas');
+          var scanCtx = scanCanvas.getContext('2d', { willReadFrequently: true });
+
+          function acceptCode(code, format) {
+            try { if (window.__lcPlayAlertChime) window.__lcPlayAlertChime(false); } catch (_) {}
+            finish({ ok: true, code: code, format: format || 'ean_13', error: '' });
+          }
+
           function scanLoop(ts) {
             if (settled) return;
-            if (ts - lastTick >= 180 && video.readyState >= 2) {
+            var interval = detector ? 170 : 140;
+            if (ts - lastTick >= interval && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
               lastTick = ts;
-              detector.detect(video).then(function (codes) {
-                if (settled) return;
-                if (codes && codes.length > 0 && codes[0].rawValue) {
-                  try { if (window.__lcPlayAlertChime) window.__lcPlayAlertChime(false); } catch (_) {}
-                  finish({
-                    ok: true,
-                    code: String(codes[0].rawValue).trim(),
-                    format: String(codes[0].format || ''),
-                    error: '',
-                  });
-                  return;
+              if (detector) {
+                detector.detect(video).then(function (codes) {
+                  if (settled) return;
+                  if (codes && codes.length > 0 && codes[0].rawValue) {
+                    acceptCode(String(codes[0].rawValue).trim(), String(codes[0].format || ''));
+                    return;
+                  }
+                  rafId = requestAnimationFrame(scanLoop);
+                }).catch(function () {
+                  if (!settled) rafId = requestAnimationFrame(scanLoop);
+                });
+                return;
+              }
+
+              // Built-in pure-JS live EAN-13 / UPC-A / EAN-8 decoder for iOS Safari & Firefox
+              try {
+                var vw = video.videoWidth;
+                var vh = video.videoHeight;
+                var sx = Math.floor(vw * 0.08);
+                var sy = Math.floor(vh * 0.24);
+                var sw = Math.floor(vw * 0.84);
+                var sh = Math.floor(vh * 0.52);
+                var dw = Math.min(840, sw);
+                var dh = Math.max(120, Math.round((sh * dw) / Math.max(1, sw)));
+                if (scanCanvas.width !== dw || scanCanvas.height !== dh) {
+                  scanCanvas.width = dw;
+                  scanCanvas.height = dh;
                 }
-                rafId = requestAnimationFrame(scanLoop);
-              }).catch(function () {
-                if (!settled) rafId = requestAnimationFrame(scanLoop);
-              });
-            } else {
-              rafId = requestAnimationFrame(scanLoop);
+                scanCtx.drawImage(video, sx, sy, sw, sh, 0, 0, dw, dh);
+                var hit = window.__lcDecodeEanCanvas(scanCtx, dw, dh, 9);
+                if (hit && hit.code) {
+                  var nowMs = Date.now();
+                  if (hit.confident || (hit.code === lastCandidate && nowMs - lastCandidateAt < 1800)) {
+                    acceptCode(hit.code, hit.format);
+                    return;
+                  }
+                  lastCandidate = hit.code;
+                  lastCandidateAt = nowMs;
+                  statusPill.textContent = 'Reading ' + hit.code + '... hold steady';
+                }
+              } catch (_) {}
             }
+            rafId = requestAnimationFrame(scanLoop);
           }
           rafId = requestAnimationFrame(scanLoop);
         } catch (err) {

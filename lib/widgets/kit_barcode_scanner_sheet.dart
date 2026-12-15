@@ -436,6 +436,58 @@ class _KitBarcodeScannerSheetState extends State<KitBarcodeScannerSheet> {
                               ),
                             ],
                           ),
+                          if (!_resolved!.isExactMatch) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              isFil
+                                  ? '1-Tap Itugma sa Go-Bag Item:'
+                                  : '1-Tap Quick-Link to Go-Bag Essential:',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: subtleText,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: PhBarcodeCatalog.quickPresets
+                                  .take(6)
+                                  .map(
+                                    (preset) => ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: Text(
+                                        preset.localizedLabel(isFil),
+                                        style: const TextStyle(fontSize: 11.5),
+                                      ),
+                                      onPressed: () {
+                                        final res = kit.quickPackOrAddFromScan(
+                                          matchedItemId: preset.matchedItemId,
+                                          name: preset.localizedLabel(isFil),
+                                          category: preset.category,
+                                          unit: preset.unit,
+                                          addQty: _addQty,
+                                          shelfLifeDays: preset.shelfLifeDays,
+                                          notes:
+                                              'Barcode: ${_resolved!.barcode}',
+                                        );
+                                        setState(() {
+                                          _packedThisSession++;
+                                          _resolved = null;
+                                          _codeCtrl.clear();
+                                          _customNameCtrl.clear();
+                                          _statusIsError = false;
+                                          _statusMessage = isFil
+                                              ? 'Na-pack +$_addQty sa "${localizedKitItemName(res.item, true)}" (${res.item.quantity}/${res.item.targetQuantity} ${res.item.unit})!'
+                                              : 'Packed +$_addQty into "${res.item.name}" (${res.item.quantity}/${res.item.targetQuantity} ${res.item.unit})!';
+                                        });
+                                      },
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                          ],
                           const SizedBox(height: 8),
                           TextField(
                             controller: _customNameCtrl,
