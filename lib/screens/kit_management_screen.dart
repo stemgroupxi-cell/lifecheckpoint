@@ -567,7 +567,7 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
             )
           else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 112),
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
@@ -985,7 +985,7 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                   return const SizedBox.shrink();
                 }
                 return Padding(
-                  padding: const EdgeInsets.only(left: 50, right: 8, top: 6),
+                  padding: const EdgeInsets.only(left: 50, right: 16, top: 6),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 9,

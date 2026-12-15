@@ -501,14 +501,14 @@ class _WhatsNextHubCardState extends State<WhatsNextHubCard> {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: AppTheme.primaryAccent.withAlpha(isDark ? 55 : 22),
+                    color: AppTheme.primaryAccent.withAlpha(isDark ? 72 : 22),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
                     Icons.auto_awesome_rounded,
                     size: 20,
                     color: isDark
-                        ? Colors.lightBlue.shade200
+                        ? const Color(0xFF93C5FD)
                         : AppTheme.primaryNavy,
                   ),
                 ),
@@ -793,9 +793,23 @@ class _WhatsNextHubCardState extends State<WhatsNextHubCard> {
     String? buttonLabel,
     VoidCallback? onPressed,
   }) {
-    final effectiveAccent = (accent == AppTheme.primaryNavy && isDark)
-        ? Colors.lightBlue.shade200
-        : accent;
+    final Color iconColor;
+    final Color buttonBg;
+    if (isDark) {
+      if (accent == AppTheme.primaryNavy) {
+        iconColor = const Color(0xFF93C5FD);
+        buttonBg = AppTheme.primaryAccent;
+      } else if (accent == AppTheme.safeGreen) {
+        iconColor = const Color(0xFF4ADE80);
+        buttonBg = const Color(0xFF16A34A);
+      } else {
+        iconColor = const Color(0xFF38BDF8);
+        buttonBg = accent;
+      }
+    } else {
+      iconColor = accent;
+      buttonBg = accent;
+    }
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -811,9 +825,13 @@ class _WhatsNextHubCardState extends State<WhatsNextHubCard> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Icon(icon, size: 20, color: effectiveAccent),
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: iconColor.withAlpha(isDark ? 36 : 20),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(icon, size: 18, color: iconColor),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -847,7 +865,7 @@ class _WhatsNextHubCardState extends State<WhatsNextHubCard> {
               alignment: Alignment.centerRight,
               child: FilledButton(
                 style: FilledButton.styleFrom(
-                  backgroundColor: accent,
+                  backgroundColor: buttonBg,
                   foregroundColor: Colors.white,
                   minimumSize: const Size(0, 36),
                   padding: const EdgeInsets.symmetric(horizontal: 14),

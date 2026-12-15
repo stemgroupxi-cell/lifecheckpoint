@@ -364,7 +364,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   onAction: () => kit.togglePacked(item.id),
                 )),
 
-          const SizedBox(height: 24),
+          const SizedBox(height: 96),
         ],
       ),
       ),
