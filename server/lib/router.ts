@@ -3316,7 +3316,7 @@ export async function handleApiRequest(
       if (!product) {
         return json({ found: false, barcode: code });
       }
-      return json(product);
+      return json(product, 200, { 'cache-control': 'public, max-age=86400' });
     }
 
     return json({ error: `Route not found: ${method} ${path}` }, 404);
@@ -3471,15 +3471,15 @@ async function lookupProductBarcode(
   const sources = [
     {
       name: 'openfoodfacts',
-      url: `https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,brands,quantity,categories,categories_tags`,
+      url: `https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,product_name_tl,generic_name,brands,quantity,categories,categories_tags`,
     },
     {
       name: 'openbeautyfacts',
-      url: `https://world.openbeautyfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,brands,quantity,categories,categories_tags`,
+      url: `https://world.openbeautyfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,product_name_tl,generic_name,brands,quantity,categories,categories_tags`,
     },
     {
       name: 'openproductsfacts',
-      url: `https://world.openproductsfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,brands,quantity,categories,categories_tags`,
+      url: `https://world.openproductsfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,product_name_tl,generic_name,brands,quantity,categories,categories_tags`,
     },
   ];
 
@@ -3490,7 +3490,7 @@ async function lookupProductBarcode(
           'user-agent': 'LifeCheckpoint/1.0 (https://lifecheckpoint.vercel.app)',
           accept: 'application/json',
         },
-        signal: AbortSignal.timeout(3200),
+        signal: AbortSignal.timeout(3000),
       });
       if (!resp.ok) continue;
       const data = (await resp.json()) as {
@@ -3498,6 +3498,8 @@ async function lookupProductBarcode(
         product?: {
           product_name?: string;
           product_name_en?: string;
+          product_name_tl?: string;
+          generic_name?: string;
           brands?: string;
           quantity?: string;
           categories?: string;
@@ -3506,7 +3508,13 @@ async function lookupProductBarcode(
       };
       if (data.status !== 1 || !data.product) continue;
       const p = data.product;
-      const rawName = (p.product_name_en || p.product_name || '').trim();
+      const rawName = (
+        p.product_name_en ||
+        p.product_name ||
+        p.product_name_tl ||
+        p.generic_name ||
+        ''
+      ).trim();
       const rawBrand = (p.brands || '').split(',')[0].trim();
       const rawQty = (p.quantity || '').trim();
       if (!rawName && !rawBrand) continue;
@@ -3549,6 +3557,73 @@ async function lookupProductBarcode(
       // Try next open catalog source gracefully
     }
   }
+
+  // 4th free fallback: UPCitemdb public lookup (great for non-food: batteries, meds, toiletries, hardware)
+  try {
+    const upcResp = await fetch(
+      `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(code)}`,
+      {
+        headers: {
+          'user-agent': 'LifeCheckpoint/1.0 (https://lifecheckpoint.vercel.app)',
+          accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(3200),
+      },
+    );
+    if (upcResp.ok) {
+      const upcData = (await upcResp.json()) as {
+        code?: string;
+        items?: Array<{
+          title?: string;
+          brand?: string;
+          category?: string;
+          size?: string;
+        }>;
+      };
+      const first =
+        Array.isArray(upcData.items) && upcData.items.length > 0
+          ? upcData.items[0]
+          : null;
+      if (first) {
+        const rawTitle = (first.title || '').trim();
+        const rawBrand = (first.brand || '').trim();
+        const rawSize = (first.size || '').trim();
+        if (rawTitle || rawBrand) {
+          let displayName = rawTitle || rawBrand;
+          if (
+            rawBrand &&
+            rawTitle &&
+            !rawTitle.toLowerCase().includes(rawBrand.toLowerCase())
+          ) {
+            displayName = `${rawBrand} ${rawTitle}`;
+          }
+          if (
+            rawSize &&
+            !displayName.toLowerCase().includes(rawSize.toLowerCase())
+          ) {
+            displayName = `${displayName} (${rawSize})`;
+          }
+          displayName = displayName.slice(0, 120);
+          const classifyText = `${displayName} ${first.category || ''}`;
+          const classified = classifyBarcodeProduct(classifyText, 'upcitemdb');
+          return {
+            found: true,
+            barcode: code,
+            name: displayName,
+            brand: rawBrand.slice(0, 60),
+            matchedItemId: classified.matchedItemId,
+            category: classified.category,
+            unit: classified.unit,
+            shelfLifeDays: classified.shelfLifeDays,
+            source: 'upcitemdb',
+          };
+        }
+      }
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+
   return null;
 }
 
