@@ -102,6 +102,19 @@ class KitBudgetCatalog {
       comprehensiveTipFil:
           'High-calorie oat bars, trail mix, at vacuum-sealed emergency rations.',
     ),
+    'water_purification': _TierPrice(
+      budget: 6,
+      standard: 12,
+      comprehensive: 20,
+      budgetTipEn:
+          'Tipid swap: Boil water for 1–3 mins or use DOH-recommended Aquatabs (₱6–₱12/tab).',
+      budgetTipFil:
+          'Tipid tip: Pakuluan ang tubig ng 1–3 minuto o gumamit ng Aquatabs (₱6–₱12/tablet).',
+      standardTipEn: 'Water purification tablets (Aquatabs) for emergency filtration.',
+      standardTipFil: 'Water purification tablets (Aquatabs) para sa malinis na tubig.',
+      comprehensiveTipEn: 'Aquatabs tablets plus portable hollow-fiber water filter straw.',
+      comprehensiveTipFil: 'Aquatabs tablets at portable emergency water filter straw.',
+    ),
     'paracetamol': _TierPrice(
       budget: 4,
       standard: 7,
@@ -116,6 +129,19 @@ class KitBudgetCatalog {
           'Adult + child paracetamol and antihistamine in a waterproof pill case.',
       comprehensiveTipFil:
           'Paracetamol pang-matanda at bata + antihistamine sa waterproof na lalagyan.',
+    ),
+    'antidiarrheal': _TierPrice(
+      budget: 10,
+      standard: 18,
+      comprehensive: 28,
+      budgetTipEn:
+          'Free / Tipid: Manila Barangay Health Centers distribute free ORS sachets for flood-season diarrhea.',
+      budgetTipFil:
+          'Libre / Tipid: Humingi ng libreng ORS sachet sa Barangay Health Center (pang-iwas dehydration sa baha).',
+      standardTipEn: 'Hydrite / generic ORS sachets + basic loperamide.',
+      standardTipFil: 'Hydrite / generic ORS sachets at loperamide.',
+      comprehensiveTipEn: 'Electrolyte ORS sachets, loperamide, and zinc tabs.',
+      comprehensiveTipFil: 'Electrolyte ORS, loperamide, at zinc supplements.',
     ),
     'ors_loperamide': _TierPrice(
       budget: 10,
@@ -145,6 +171,21 @@ class KitBudgetCatalog {
       comprehensiveTipFil:
           'Antiseptic spray, Betadine, at alcohol wipes pang-iwas impeksyon sa baha.',
     ),
+    'first_aid_kit': _TierPrice(
+      budget: 85,
+      standard: 180,
+      comprehensive: 360,
+      budgetTipEn:
+          'Tipid swap: Basic cotton balls, 2 gauze rolls, micropore tape, and plaster strips.',
+      budgetTipFil:
+          'Tipid tip: Bulak, 2 gauze rolls, micropore tape, at band-aid strips.',
+      standardTipEn: 'Complete wound dressing kit with sterile gauze & scissors.',
+      standardTipFil: 'Kumpletong dressing kit na may sterile gauze at gunting.',
+      comprehensiveTipEn:
+          'Full trauma pouch with elastic bandage, triangular sling, and EMT shears.',
+      comprehensiveTipFil:
+          'Buong trauma pouch na may elastic bandage, sling, at medical shears.',
+    ),
     'bandages_gauze': _TierPrice(
       budget: 85,
       standard: 180,
@@ -161,9 +202,9 @@ class KitBudgetCatalog {
           'Buong trauma pouch na may elastic bandage, sling, at medical shears.',
     ),
     'maintenance_meds': _TierPrice(
-      budget: 25,
-      standard: 45,
-      comprehensive: 75,
+      budget: 120,
+      standard: 280,
+      comprehensive: 550,
       budgetTipEn:
           'Free / Tipid: Check Manila Health Center free maintenance medicine program for seniors & hypertensives.',
       budgetTipFil:
@@ -219,15 +260,26 @@ class KitBudgetCatalog {
           'Headlamp + waterproof LED lantern na may SOS strobe.',
     ),
     'spare_batteries': _TierPrice(
-      budget: 65,
-      standard: 140,
-      comprehensive: 260,
-      budgetTipEn: 'Tipid swap: Heavy-duty AA/AAA 4-pack stored in dry plastic.',
-      budgetTipFil: 'Tipid tip: AA/AAA 4-pack na nakatago sa tuyong plastic.',
+      budget: 14,
+      standard: 28,
+      comprehensive: 55,
+      budgetTipEn: 'Tipid swap: Heavy-duty AA/AAA cells (₱12–₱15/pc) stored in dry plastic.',
+      budgetTipFil: 'Tipid tip: AA/AAA batteries (₱12–₱15/pc) na nakatago sa tuyong plastic.',
       standardTipEn: 'Alkaline AA/AAA batteries (Eveready / Energizer).',
       standardTipFil: 'Alkaline AA/AAA batteries (Eveready / Energizer).',
-      comprehensiveTipEn: 'Long-shelf-life lithium AA/AAA packs (10-yr life).',
+      comprehensiveTipEn: 'Long-shelf-life lithium AA/AAA cells (10-yr life).',
       comprehensiveTipFil: 'Lithium AA/AAA batteries na tumatagal ng 10 taon.',
+    ),
+    'emergency_whistle': _TierPrice(
+      budget: 25,
+      standard: 55,
+      comprehensive: 120,
+      budgetTipEn: 'Tipid swap: Pea-less plastic whistle on a string (₱20–₱30).',
+      budgetTipFil: 'Tipid tip: Simpleng plastic whistle na may tali (₱20–₱30).',
+      standardTipEn: 'High-decibel emergency whistle with lanyard.',
+      standardTipFil: 'Malakas na emergency whistle na may lanyard.',
+      comprehensiveTipEn: '120dB dual-chamber rescue whistle with reflective cord.',
+      comprehensiveTipFil: '120dB dual-chamber rescue whistle na may reflector.',
     ),
     'whistle': _TierPrice(
       budget: 25,
@@ -239,6 +291,32 @@ class KitBudgetCatalog {
       standardTipFil: 'Malakas na emergency whistle na may lanyard.',
       comprehensiveTipEn: '120dB dual-chamber rescue whistle with reflective cord.',
       comprehensiveTipFil: '120dB dual-chamber rescue whistle na may reflector.',
+    ),
+    'power_bank': _TierPrice(
+      budget: 350,
+      standard: 750,
+      comprehensive: 1450,
+      budgetTipEn:
+          'Tipid swap: Entry 10,000mAh powerbank kept charged at 80% + spare short cable.',
+      budgetTipFil:
+          'Tipid tip: Simpleng 10,000mAh powerbank na laging may karga at cable.',
+      standardTipEn: '10,000–20,000mAh fast-charge powerbank + multi-tip cable.',
+      standardTipFil: '10,000–20,000mAh powerbank na may multi-tip cable.',
+      comprehensiveTipEn: '20,000mAh rugged powerbank with solar trickle charge.',
+      comprehensiveTipFil: '20,000mAh rugged powerbank na may solar backup.',
+    ),
+    'multi_tool': _TierPrice(
+      budget: 90,
+      standard: 220,
+      comprehensive: 550,
+      budgetTipEn:
+          'Tipid swap: Basic pocket folding knife/can opener & small scissors from hardware (₱80–₱100).',
+      budgetTipFil:
+          'Tipid tip: Simpleng folding tool o gunting at abrelata sa hardware (₱80–₱100).',
+      standardTipEn: 'Stainless steel pocket multi-tool with pliers, blade & opener.',
+      standardTipFil: 'Stainless multi-tool na may pliers, kutsilyo, at abrelata.',
+      comprehensiveTipEn: 'Heavy-duty locking rescue multi-tool with belt pouch.',
+      comprehensiveTipFil: 'Heavy-duty rescue multi-tool na may pouch.',
     ),
     'powerbank': _TierPrice(
       budget: 350,
@@ -265,6 +343,32 @@ class KitBudgetCatalog {
       standardTipFil: 'AM/FM emergency radio na may kasamang LED light.',
       comprehensiveTipEn: 'Hand-crank + solar AM/FM weather radio with USB out.',
       comprehensiveTipFil: 'Hand-crank at solar AM/FM radio na nakaka-charge ng phone.',
+    ),
+    'waterproof_docs': _TierPrice(
+      budget: 35,
+      standard: 90,
+      comprehensive: 220,
+      budgetTipEn:
+          'Tipid swap: Photocopy IDs/birth certificates & double-bag inside two sealed zip-lock bags.',
+      budgetTipFil:
+          'Tipid tip: I-photocopy ang IDs at doblehin ang selyadong zip-lock plastic.',
+      standardTipEn: 'Waterproof zipper document envelope with ID copies.',
+      standardTipFil: 'Waterproof na document envelope na may kopya ng IDs.',
+      comprehensiveTipEn: 'Fire- & water-resistant document bag + USB backup.',
+      comprehensiveTipFil: 'Fire- at water-resistant document bag + USB backup.',
+    ),
+    'garbage_bags': _TierPrice(
+      budget: 8,
+      standard: 15,
+      comprehensive: 25,
+      budgetTipEn:
+          'Tipid swap: Thick XL black trash bags (₱8/pc) double as emergency poncho or waterproof liner.',
+      budgetTipFil:
+          'Tipid tip: Makapal na XL trash bag (₱8/pc) — pwedeng gawing kapote o pangbalot sa gamit.',
+      standardTipEn: 'Heavy-duty XL trash bags & sealable gallon zip-locks.',
+      standardTipFil: 'Matibay na XL trash bags at selyadong zip-lock bags.',
+      comprehensiveTipEn: 'Contractor-grade 3-mil waterproof bags & dry-sack liners.',
+      comprehensiveTipFil: 'Extra-thick waterproof bags at dry-sack liners.',
     ),
     'important_docs': _TierPrice(
       budget: 35,

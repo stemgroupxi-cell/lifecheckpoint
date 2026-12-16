@@ -63,7 +63,19 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
     final expiredCount = kit.expiredItemsCount;
     final expiringCount = kit.expiringSoonItemsCount;
     final expiryAlertCount = expiredCount + expiringCount;
-    final items = kit.filteredItems;
+    bool isInMyBag(KitItem item) =>
+        item.quantity > 0 ||
+        item.isComplete ||
+        item.isExpired ||
+        item.isExpiringWithin(kit.expiryAlertDays);
+    final isSuggestedTab = kit.filterStatus == ItemFilterStatus.missing;
+    final myBagTotalCount = kit.allItems.where(isInMyBag).length;
+    final suggestedTotalCount =
+        kit.allItems.where((i) => !isInMyBag(i)).length;
+    final filtered = kit.filteredItems;
+    final visibleItems = isSuggestedTab
+        ? filtered.where((i) => !isInMyBag(i)).toList()
+        : filtered.where(isInMyBag).toList();
     final hasActiveFilters = kit.searchQuery.trim().isNotEmpty ||
         kit.selectedCategory != null ||
         kit.sortOrder != KitSortOrder.urgentFirst;
@@ -320,40 +332,6 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                         ),
                       ],
                     ),
-
-                    // Friendly starter hint only when Go-Bag is brand-new (0 packed)
-                    if (kit.packedItemsCount == 0) ...[
-                      const SizedBox(height: 8),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? AppTheme.darkElevated
-                              : const Color(0xFFF0F9FF),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: AppTheme.primaryAccent
-                                .withAlpha(isDark ? 90 : 55),
-                          ),
-                        ),
-                        child: Text(
-                          isFil
-                              ? 'Magsimula nang libre: i-check muna ang gamit na meron ka na sa bahay (damit, ID, flashlight) o i-tap ang I-scan!'
-                              : 'Start free: check off items you already own at home (clothes, IDs, flashlight), or tap Scan!',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: isDark
-                                ? Colors.lightBlue.shade100
-                                : AppTheme.primaryNavy,
-                          ),
-                        ),
-                      ),
-                    ],
 
                     // Urgent Inline Expiration Alert Strip
                     if (expiryAlertCount > 0) ...[
@@ -631,73 +609,176 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                     ],
                     const SizedBox(height: 8),
 
-                    // Row 4: Clean Status Filter Chips
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
+                    // Row 4: Two Clear Tabs — "My Go-Bag" (starts empty) vs. "Suggested" (72-hr Manila checklist)
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? AppTheme.darkElevated
+                            : AppTheme.surfaceBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isDark
+                              ? AppTheme.darkBorder
+                              : AppTheme.lightBorder,
+                        ),
+                      ),
                       child: Row(
                         children: [
-                          _buildStatusFilterChip(
-                            isDark: isDark,
-                            label:
-                                '${isFil ? 'Lahat' : 'All'} (${kit.totalItemsCount})',
-                            isSelected: kit.filterStatus == ItemFilterStatus.all,
-                            onSelected: () =>
-                                kit.setFilterStatus(ItemFilterStatus.all),
-                          ),
-                          const SizedBox(width: 6),
-                          _buildStatusFilterChip(
-                            isDark: isDark,
-                            label:
-                                '${isFil ? 'Kulang' : 'To Pack'} (${kit.missingItemsCount})',
-                            isSelected:
-                                kit.filterStatus == ItemFilterStatus.missing,
-                            selectedColor: const Color(0xFFEA580C),
-                            onSelected: () =>
-                                kit.setFilterStatus(ItemFilterStatus.missing),
-                          ),
-                          if (expiringCount > 0 ||
-                              kit.filterStatus ==
-                                  ItemFilterStatus.expiringSoon) ...[
-                            const SizedBox(width: 6),
-                            _buildStatusFilterChip(
-                              isDark: isDark,
-                              label:
-                                  '${isFil ? 'Malapit' : 'Expiring'} ($expiringCount)',
-                              isSelected: kit.filterStatus ==
-                                  ItemFilterStatus.expiringSoon,
-                              selectedColor: AppTheme.warningAmber,
-                              onSelected: () => kit.setFilterStatus(
-                                  ItemFilterStatus.expiringSoon),
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(9),
+                              onTap: () =>
+                                  kit.setFilterStatus(ItemFilterStatus.all),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 9,
+                                  horizontal: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: !isSuggestedTab
+                                      ? (isDark
+                                          ? AppTheme.primaryAccent
+                                          : AppTheme.primaryNavy)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.backpack_rounded,
+                                      size: 16,
+                                      color: !isSuggestedTab
+                                          ? Colors.white
+                                          : subtleText,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        isFil
+                                            ? 'Go-Bag Ko ($myBagTotalCount)'
+                                            : 'My Go-Bag ($myBagTotalCount)',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: !isSuggestedTab
+                                              ? Colors.white
+                                              : headingColor,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ],
-                          if (expiredCount > 0 ||
-                              kit.filterStatus == ItemFilterStatus.expired) ...[
-                            const SizedBox(width: 6),
-                            _buildStatusFilterChip(
-                              isDark: isDark,
-                              label:
-                                  '${isFil ? 'Paso Na' : 'Expired'} ($expiredCount)',
-                              isSelected:
-                                  kit.filterStatus == ItemFilterStatus.expired,
-                              selectedColor: AppTheme.dangerRed,
-                              onSelected: () =>
-                                  kit.setFilterStatus(ItemFilterStatus.expired),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(9),
+                              onTap: () =>
+                                  kit.setFilterStatus(ItemFilterStatus.missing),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 9,
+                                  horizontal: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isSuggestedTab
+                                      ? (isDark
+                                          ? AppTheme.primaryAccent
+                                          : AppTheme.primaryNavy)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.checklist_rounded,
+                                      size: 16,
+                                      color: isSuggestedTab
+                                          ? Colors.white
+                                          : subtleText,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        isFil
+                                            ? 'Mungkahi ($suggestedTotalCount)'
+                                            : 'Suggested ($suggestedTotalCount)',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: isSuggestedTab
+                                              ? Colors.white
+                                              : headingColor,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ],
-                          const SizedBox(width: 6),
-                          _buildStatusFilterChip(
-                            isDark: isDark,
-                            label:
-                                '${isFil ? 'Handa Na' : 'Packed'} (${kit.packedItemsCount})',
-                            isSelected:
-                                kit.filterStatus == ItemFilterStatus.packed,
-                            selectedColor: AppTheme.safeGreen,
-                            onSelected: () =>
-                                kit.setFilterStatus(ItemFilterStatus.packed),
                           ),
                         ],
                       ),
                     ),
+
+                    // Optional alert sub-chips ONLY inside "My Go-Bag" when items are expiring/expired
+                    if (!isSuggestedTab &&
+                        (expiringCount > 0 || expiredCount > 0)) ...[
+                      const SizedBox(height: 8),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _buildStatusFilterChip(
+                              isDark: isDark,
+                              label:
+                                  '${isFil ? 'Lahat' : 'All'} ($myBagTotalCount)',
+                              isSelected:
+                                  kit.filterStatus == ItemFilterStatus.all ||
+                                      kit.filterStatus ==
+                                          ItemFilterStatus.packed,
+                              onSelected: () =>
+                                  kit.setFilterStatus(ItemFilterStatus.all),
+                            ),
+                            if (expiringCount > 0) ...[
+                              const SizedBox(width: 6),
+                              _buildStatusFilterChip(
+                                isDark: isDark,
+                                label:
+                                    '${isFil ? 'Malapit' : 'Expiring'} ($expiringCount)',
+                                isSelected: kit.filterStatus ==
+                                    ItemFilterStatus.expiringSoon,
+                                selectedColor: AppTheme.warningAmber,
+                                onSelected: () => kit.setFilterStatus(
+                                    ItemFilterStatus.expiringSoon),
+                              ),
+                            ],
+                            if (expiredCount > 0) ...[
+                              const SizedBox(width: 6),
+                              _buildStatusFilterChip(
+                                isDark: isDark,
+                                label:
+                                    '${isFil ? 'Paso Na' : 'Expired'} ($expiredCount)',
+                                isSelected: kit.filterStatus ==
+                                    ItemFilterStatus.expired,
+                                selectedColor: AppTheme.dangerRed,
+                                onSelected: () => kit
+                                    .setFilterStatus(ItemFilterStatus.expired),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -705,11 +786,33 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
           ),
           const SliverToBoxAdapter(child: Divider(height: 1)),
 
-          // Items List or Empty State
-          if (items.isEmpty)
+          // Items List or Tab-Aware Empty State
+          if (visibleItems.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: _buildEmptyState(kit, subtleText, isFil),
+              child: !isSuggestedTab &&
+                      myBagTotalCount == 0 &&
+                      !hasActiveFilters
+                  ? _buildEmptyMyBagState(
+                      context,
+                      kit,
+                      suggestedTotalCount,
+                      isDark,
+                      isFil,
+                      headingColor,
+                      subtleText,
+                    )
+                  : (isSuggestedTab &&
+                          suggestedTotalCount == 0 &&
+                          !hasActiveFilters
+                      ? _buildAllSuggestedPackedState(
+                          kit,
+                          isDark,
+                          isFil,
+                          headingColor,
+                          subtleText,
+                        )
+                      : _buildEmptyState(kit, subtleText, isFil)),
             )
           else
             SliverPadding(
@@ -717,26 +820,372 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
-                    final item = items[index];
+                    if (isSuggestedTab && index == 0) {
+                      return Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 960),
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Text(
+                              isFil
+                                  ? 'Opisyal na 72-oras na Manila DRRMO checklist — i-tap ang "+ Ilagay" sa mga gamit na nakahanda na sa bahay.'
+                                  : 'Official 72-hr Manila DRRMO recommendations — tap "+ Pack" to move items into My Go-Bag.',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: subtleText,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    final item =
+                        visibleItems[isSuggestedTab ? index - 1 : index];
                     return Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 960),
-                        child: _buildItemCard(
-                          context,
-                          item,
-                          kit,
-                          s,
-                          isDark,
-                          isFil,
-                        ),
+                        child: isSuggestedTab
+                            ? _buildSuggestedCard(
+                                context,
+                                item,
+                                kit,
+                                s,
+                                isDark,
+                                isFil,
+                              )
+                            : _buildItemCard(
+                                context,
+                                item,
+                                kit,
+                                s,
+                                isDark,
+                                isFil,
+                              ),
                       ),
                     );
                   },
-                  childCount: items.length,
+                  childCount: visibleItems.length + (isSuggestedTab ? 1 : 0),
                 ),
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyMyBagState(
+    BuildContext context,
+    KitProvider kit,
+    int suggestedCount,
+    bool isDark,
+    bool isFil,
+    Color headingColor,
+    Color subtleText,
+  ) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 28, 24, 96),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: AppTheme.primaryAccent.withAlpha(isDark ? 45 : 18),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.backpack_outlined,
+                  size: 40,
+                  color: isDark
+                      ? const Color(0xFF93C5FD)
+                      : AppTheme.primaryNavy,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                isFil
+                    ? 'Wala pang laman ang iyong Go-Bag'
+                    : 'Your Go-Bag is empty',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: headingColor,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                isFil
+                    ? 'I-scan ang barcode ng mga suplay, magdagdag nang mano-mano, o pumili sa opisyal na 72-oras na Manila DRRMO checklist.'
+                    : 'Scan product barcodes, add your own supplies, or pick from the official 72-hour Manila DRRMO Suggested Checklist.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: subtleText,
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: isDark
+                        ? AppTheme.primaryAccent
+                        : AppTheme.primaryNavy,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(0, 46),
+                  ),
+                  icon: const Icon(Icons.qr_code_scanner_rounded, size: 19),
+                  label: Text(
+                    isFil ? 'I-scan ang Barcode ng Gamit' : 'Scan Item Barcode',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: () => KitBarcodeScannerSheet.show(context),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 44),
+                      ),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: Text(
+                        isFil ? 'Magdagdag' : 'Add Item',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: () => _showAddEditItemDialog(
+                        context,
+                        kit,
+                        isDark,
+                        isFil,
+                      ),
+                    ),
+                  ),
+                  if (suggestedCount > 0) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 44),
+                        ),
+                        icon: const Icon(Icons.checklist_rounded, size: 18),
+                        label: Text(
+                          isFil
+                              ? 'Mungkahi ($suggestedCount)'
+                              : 'Suggested ($suggestedCount)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onPressed: () =>
+                            kit.setFilterStatus(ItemFilterStatus.missing),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAllSuggestedPackedState(
+    KitProvider kit,
+    bool isDark,
+    bool isFil,
+    Color headingColor,
+    Color subtleText,
+  ) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 28, 24, 96),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.check_circle_rounded,
+              size: 48,
+              color: AppTheme.safeGreen,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              isFil
+                  ? 'Nasa Go-Bag mo na lahat ng mungkahi!'
+                  : 'All suggested essentials are in your Go-Bag!',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 16.5,
+                fontWeight: FontWeight.w800,
+                color: headingColor,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              isFil
+                  ? 'Tingnan ang "Go-Bag Ko" para i-track ang dami at petsa ng expiration.'
+                  : 'Switch to "My Go-Bag" to track quantities and expiration dates.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13.5, color: subtleText),
+            ),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              icon: const Icon(Icons.backpack_rounded, size: 18),
+              label: Text(isFil ? 'Buksan ang Go-Bag Ko' : 'View My Go-Bag'),
+              onPressed: () => kit.setFilterStatus(ItemFilterStatus.all),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSuggestedCard(
+    BuildContext context,
+    KitItem item,
+    KitProvider kit,
+    AppStrings s,
+    bool isDark,
+    bool isFil,
+  ) {
+    final titleColor = isDark ? Colors.white : AppTheme.darkSlate;
+    final subtleText = isDark ? Colors.white70 : AppTheme.mutedSlate;
+    final displayName = localizedKitItemName(item, isFil);
+    final int estCost = KitBudgetCatalog.missingItemCostPhp(item, kit.budgetTier);
+    final String? budgetTip = kit.budgetTier == KitBudgetTier.budget
+        ? KitBudgetCatalog.budgetTip(item, kit.budgetTier, isFil: isFil)
+        : null;
+
+    void packIntoMyBag() {
+      kit.togglePacked(item.id);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.safeGreen,
+            content: Text(
+              isFil
+                  ? 'Nailagay sa Go-Bag Ko ang "$displayName"!'
+                  : 'Added "$displayName" to My Go-Bag!',
+            ),
+            action: SnackBarAction(
+              label: isFil ? 'IBALIK' : 'UNDO',
+              textColor: Colors.white,
+              onPressed: () => kit.updateQuantity(item.id, 0),
+            ),
+          ),
+        );
+    }
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: packIntoMyBag,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 11, 10, 11),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      displayName,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: titleColor,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          '${s.categoryName(item.category)} • ${item.targetQuantity} ${item.unit}',
+                          style: TextStyle(fontSize: 12.5, color: subtleText),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.safeGreen
+                                .withAlpha(isDark ? 36 : 16),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            estCost == 0
+                                ? (isFil ? '₱0 • Sa Bahay' : '₱0 • Home')
+                                : '~${KitBudgetCatalog.formatPhp(estCost)}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: isDark
+                                  ? Colors.green.shade200
+                                  : const Color(0xFF065F46),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (budgetTip != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        budgetTip,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: isDark
+                              ? Colors.green.shade200
+                              : const Color(0xFF065F46),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 38),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: Text(
+                  isFil ? 'Ilagay' : 'Pack',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                onPressed: packIntoMyBag,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2030,7 +2479,7 @@ class _AddEditItemDialogState extends State<_AddEditItemDialog> {
     _targetQtyCtrl =
         TextEditingController(text: (e?.targetQuantity ?? 1).toString());
     _currentQtyCtrl =
-        TextEditingController(text: (e?.quantity ?? 0).toString());
+        TextEditingController(text: (e?.quantity ?? 1).toString());
     _unitCtrl = TextEditingController(text: e?.unit ?? 'pcs');
     _notesCtrl = TextEditingController(text: e?.notes ?? '');
     _selectedCat = e?.category ?? KitCategory.waterAndFood;
