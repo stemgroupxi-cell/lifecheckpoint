@@ -2245,4 +2245,8 @@ test('v80 Manila LGU / Barangay Kit Assistance flow: submit, BOLA isolation, adm
   assert.ok(
     ovAfter.json.auditLogs.some((l) => l.action === 'UPDATE_KIT_ASSISTANCE'),
   );
+
+  // Barcode proxy rejects non-numeric/short codes safely (400)
+  const badBarcode = await callApi(store, '/barcode/not-a-barcode');
+  assert.equal(badBarcode.status, 400);
 });

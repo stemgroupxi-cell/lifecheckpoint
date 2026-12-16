@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../data/default_kit_items.dart';
 import '../data/ph_barcode_catalog.dart';
 import '../models/kit_item.dart';
+import '../providers/auth_provider.dart';
 import '../providers/kit_provider.dart';
 import '../providers/settings_provider.dart';
 import '../utils/app_strings.dart';
@@ -29,15 +32,90 @@ class KitBarcodeScannerSheet extends StatefulWidget {
 }
 
 class _KitBarcodeScannerSheetState extends State<KitBarcodeScannerSheet> {
+  static const String _learnedCacheKey = 'lifecheckpoint_barcode_cache_v1';
+
   final TextEditingController _codeCtrl = TextEditingController();
   final TextEditingController _customNameCtrl = TextEditingController();
   bool _isScanning = false;
+  bool _isLookingUpOnline = false;
+  int _lookupSeq = 0;
   String? _statusMessage;
   bool _statusIsError = false;
   ScannedKitProduct? _resolved;
   KitCategory _selectedCategory = KitCategory.waterAndFood;
   int _addQty = 1;
   int _packedThisSession = 0;
+  Map<String, Map<String, dynamic>> _learnedCache = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLearnedCache();
+  }
+
+  Future<void> _loadLearnedCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_learnedCacheKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && mounted) {
+          final parsed = <String, Map<String, dynamic>>{};
+          decoded.forEach((k, v) {
+            if (v is Map) {
+              parsed[k.toString()] = Map<String, dynamic>.from(v);
+            }
+          });
+          setState(() => _learnedCache = parsed);
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveLearnedProduct({
+    required String barcode,
+    required String name,
+    required KitCategory category,
+    required String unit,
+    String? matchedItemId,
+    int? shelfLifeDays,
+  }) async {
+    final clean = barcode.trim();
+    if (!RegExp(r'^\d{6,14}$').hasMatch(clean) || name.trim().isEmpty) return;
+    _learnedCache[clean] = {
+      'name': name.trim(),
+      'category': category.index,
+      'unit': unit,
+      'matchedItemId': matchedItemId,
+      'shelfLifeDays': shelfLifeDays,
+    };
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_learnedCacheKey, jsonEncode(_learnedCache));
+    } catch (_) {}
+  }
+
+  ScannedKitProduct? _fromLearnedCache(String digits) {
+    final cached = _learnedCache[digits];
+    if (cached == null) return null;
+    final name = (cached['name'] ?? '').toString().trim();
+    if (name.isEmpty) return null;
+    final catIdx = ((cached['category'] ?? 0) as num).toInt();
+    final safeCat =
+        KitCategory.values[catIdx.clamp(0, KitCategory.values.length - 1)];
+    return ScannedKitProduct(
+      barcode: digits,
+      nameEn: name,
+      nameFil: name,
+      matchedItemId: cached['matchedItemId']?.toString(),
+      category: safeCat,
+      unit: (cached['unit'] ?? 'pcs').toString(),
+      defaultTarget: 3,
+      shelfLifeDays: (cached['shelfLifeDays'] as num?)?.toInt() ?? 365,
+      isExactMatch: true,
+      isPhilippineGs1: digits.startsWith('480'),
+    );
+  }
 
   @override
   void dispose() {
@@ -46,19 +124,26 @@ class _KitBarcodeScannerSheetState extends State<KitBarcodeScannerSheet> {
     super.dispose();
   }
 
-  void _lookupInput(String raw, bool isFil) {
+  Future<void> _lookupInput(String raw, bool isFil) async {
+    final seq = ++_lookupSeq;
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
       setState(() {
+        _isLookingUpOnline = false;
         _resolved = null;
         _statusMessage = null;
       });
       return;
     }
-    final match = PhBarcodeCatalog.lookup(trimmed);
+
+    final digits = trimmed.replaceAll(RegExp(r'\s+'), '');
+    final cachedHit = _fromLearnedCache(digits);
+    final match = cachedHit ?? PhBarcodeCatalog.lookup(trimmed);
+
     setState(() {
       _resolved = match;
       _addQty = 1;
+      _isLookingUpOnline = false;
       if (match != null) {
         _selectedCategory = match.category;
         _customNameCtrl.text = match.localizedName(isFil);
@@ -68,8 +153,8 @@ class _KitBarcodeScannerSheetState extends State<KitBarcodeScannerSheet> {
                 ? 'Nakilala ang item! I-tap ang "Idagdag sa Go-Bag" sa ibaba.'
                 : 'Product recognized! Tap "Pack into Go-Bag" below.')
             : (isFil
-                ? 'Na-detect ang barcode (${match.barcode}). Pumili ng kategorya o ilagay ang pangalan.'
-                : 'Barcode detected (${match.barcode}). Confirm name & category to pack.');
+                ? 'Na-detect ang barcode (${match.barcode}). Hinahanap ang pangalan ng produkto...'
+                : 'Barcode detected (${match.barcode}). Looking up product name...');
       } else {
         _statusIsError = false;
         _statusMessage = isFil
@@ -77,6 +162,78 @@ class _KitBarcodeScannerSheetState extends State<KitBarcodeScannerSheet> {
             : 'Type any barcode (e.g. 4800010075014) or brand name (tuna, wilkins, biogesic).';
       }
     });
+
+    // If numeric retail barcode (EAN-8 / UPC-A / EAN-13 / GTIN-14) was not in local
+    // offline catalog, look up the real product name automatically via Open Food Facts & cache it!
+    final isRetailBarcodeLen = digits.length == 8 || (digits.length >= 12 && digits.length <= 14);
+    if (match != null &&
+        !match.isExactMatch &&
+        isRetailBarcodeLen &&
+        RegExp(r'^\d+$').hasMatch(digits)) {
+      if (!isDeviceOnline()) {
+        setState(() {
+          _statusMessage = isFil
+              ? 'Na-detect ang barcode ($digits) offline. Pumili ng 1-Tap Quick-Link o ilagay ang pangalan.'
+              : 'Barcode detected ($digits) offline. Pick a 1-Tap Quick-Link or type the product name.';
+        });
+        return;
+      }
+      setState(() => _isLookingUpOnline = true);
+      final auth = context.read<AuthProvider>();
+      final remote = await auth.lookupBarcodeOnline(digits);
+      if (!mounted || seq != _lookupSeq) return;
+
+      if (remote != null && (remote['name'] ?? '').toString().trim().isNotEmpty) {
+        final name = remote['name'].toString().trim();
+        final catIdx = ((remote['category'] ?? 0) as num).toInt();
+        final safeCat =
+            KitCategory.values[catIdx.clamp(0, KitCategory.values.length - 1)];
+        final unit = (remote['unit'] ?? 'pcs').toString();
+        final matchedId = remote['matchedItemId']?.toString();
+        final shelfDays = (remote['shelfLifeDays'] as num?)?.toInt() ?? 365;
+
+        await _saveLearnedProduct(
+          barcode: digits,
+          name: name,
+          category: safeCat,
+          unit: unit,
+          matchedItemId: matchedId,
+          shelfLifeDays: shelfDays,
+        );
+        if (!mounted || seq != _lookupSeq) return;
+
+        final onlineMatch = ScannedKitProduct(
+          barcode: digits,
+          nameEn: name,
+          nameFil: name,
+          matchedItemId: matchedId,
+          category: safeCat,
+          unit: unit,
+          defaultTarget: 3,
+          shelfLifeDays: shelfDays,
+          isExactMatch: true,
+          isPhilippineGs1: digits.startsWith('480'),
+        );
+        setState(() {
+          _isLookingUpOnline = false;
+          _resolved = onlineMatch;
+          _selectedCategory = safeCat;
+          _customNameCtrl.text = name;
+          _statusIsError = false;
+          _statusMessage = isFil
+              ? 'Nahanap: "$name"! Naka-save na rin offline para sa susunod.'
+              : 'Found: "$name"! Saved offline for next time.';
+        });
+      } else {
+        setState(() {
+          _isLookingUpOnline = false;
+          _statusIsError = false;
+          _statusMessage = isFil
+              ? 'Na-scan ang barcode ($digits). Wala pa sa open database — pumili ng 1-Tap Link o i-type ang pangalan (matatandaan ito offline!).'
+              : 'Barcode scanned ($digits). Not in open catalog yet — tap a 1-Tap Link or type its name once (remembered offline next time!).';
+        });
+      }
+    }
   }
 
   Future<void> _launchCameraScanner(bool isFil) async {
@@ -136,6 +293,16 @@ class _KitBarcodeScannerSheetState extends State<KitBarcodeScannerSheet> {
     final name = _customNameCtrl.text.trim().isEmpty
         ? prod.localizedName(isFil)
         : _customNameCtrl.text.trim();
+    if (prod.barcode.isNotEmpty) {
+      _saveLearnedProduct(
+        barcode: prod.barcode,
+        name: name,
+        category: _selectedCategory,
+        unit: prod.unit,
+        matchedItemId: prod.matchedItemId,
+        shelfLifeDays: prod.shelfLifeDays,
+      );
+    }
     final res = kit.quickPackOrAddFromScan(
       matchedItemId: prod.matchedItemId,
       name: name,
@@ -370,19 +537,33 @@ class _KitBarcodeScannerSheetState extends State<KitBarcodeScannerSheet> {
                               .withAlpha(110),
                         ),
                       ),
-                      child: Text(
-                        _statusMessage!,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: _statusIsError
-                              ? (isDark
-                                  ? Colors.amber.shade200
-                                  : const Color(0xFF92400E))
-                              : (isDark
-                                  ? Colors.green.shade200
-                                  : AppTheme.safeGreen),
-                        ),
+                      child: Row(
+                        children: [
+                          if (_isLookingUpOnline) ...[
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: Text(
+                              _statusMessage!,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: _statusIsError
+                                    ? (isDark
+                                        ? Colors.amber.shade200
+                                        : const Color(0xFF92400E))
+                                    : (isDark
+                                        ? Colors.green.shade200
+                                        : AppTheme.safeGreen),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -462,6 +643,15 @@ class _KitBarcodeScannerSheetState extends State<KitBarcodeScannerSheet> {
                                         style: const TextStyle(fontSize: 11.5),
                                       ),
                                       onPressed: () {
+                                        final scannedCode = _resolved!.barcode;
+                                        _saveLearnedProduct(
+                                          barcode: scannedCode,
+                                          name: preset.localizedLabel(isFil),
+                                          category: preset.category,
+                                          unit: preset.unit,
+                                          matchedItemId: preset.matchedItemId,
+                                          shelfLifeDays: preset.shelfLifeDays,
+                                        );
                                         final res = kit.quickPackOrAddFromScan(
                                           matchedItemId: preset.matchedItemId,
                                           name: preset.localizedLabel(isFil),
@@ -469,8 +659,7 @@ class _KitBarcodeScannerSheetState extends State<KitBarcodeScannerSheet> {
                                           unit: preset.unit,
                                           addQty: _addQty,
                                           shelfLifeDays: preset.shelfLifeDays,
-                                          notes:
-                                              'Barcode: ${_resolved!.barcode}',
+                                          notes: 'Barcode: $scannedCode',
                                         );
                                         setState(() {
                                           _packedThisSession++;

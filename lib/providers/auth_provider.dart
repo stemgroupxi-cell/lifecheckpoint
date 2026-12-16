@@ -1253,6 +1253,25 @@ class AuthProvider extends ChangeNotifier {
     return (ok: false, error: res.error ?? 'Backend unavailable');
   }
 
+  /// Looks up a real product name & brand from Open Food Facts / Open Beauty Facts
+  /// via our same-origin `/api/barcode/:code` endpoint (100% free, no API key).
+  Future<Map<String, dynamic>?> lookupBarcodeOnline(String barcode) async {
+    final clean = barcode.trim();
+    if (!hasCloudEndpoint ||
+        !isDeviceOnline() ||
+        !RegExp(r'^\d{6,14}$').hasMatch(clean)) {
+      return null;
+    }
+    final res = await _api.request(
+      'GET',
+      '/barcode/${Uri.encodeComponent(clean)}',
+    );
+    if (res.ok && res.data != null && res.data!['found'] == true) {
+      return Map<String, dynamic>.from(res.data!);
+    }
+    return null;
+  }
+
   Future<List<Map<String, dynamic>>> fetchVoiceCallIceConfig({
     String? adminCode,
   }) async {

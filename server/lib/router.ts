@@ -3294,6 +3294,31 @@ export async function handleApiRequest(
       return json({ request: updated, pushSent });
     }
 
+    // Free Real-Product Barcode Lookup (Open Food Facts / Open Beauty Facts / Open Products Facts)
+    if (method === 'GET' && path.startsWith('/barcode/')) {
+      const code = decodeURIComponent(path.slice('/barcode/'.length)).trim();
+      if (!/^\d{6,14}$/.test(code)) {
+        return json(
+          { error: 'Barcode must be 6 to 14 numeric digits.' },
+          400,
+        );
+      }
+      const ip = getClientIp(req);
+      const limited = await checkRateLimitOrReject(
+        store,
+        `barcode:${ip}`,
+        80,
+        5 * 60 * 1000,
+      );
+      if (limited) return limited;
+
+      const product = await lookupProductBarcode(code);
+      if (!product) {
+        return json({ found: false, barcode: code });
+      }
+      return json(product);
+    }
+
     return json({ error: `Route not found: ${method} ${path}` }, 404);
   } catch (err) {
     if (err instanceof PayloadTooLargeError) {
@@ -3315,6 +3340,216 @@ function clampLikert(val: unknown): number | null {
   const rounded = Math.round(val);
   if (rounded < 1 || rounded > 5) return null;
   return rounded;
+}
+
+function classifyBarcodeProduct(
+  fullText: string,
+  source: string,
+): {
+  matchedItemId: string | null;
+  category: number;
+  unit: string;
+  shelfLifeDays: number;
+} {
+  const lower = fullText.toLowerCase();
+  if (
+    /\b(water|mineral|distilled|purified|drinking water|wilkins|nature'?s spring|absolute|summit|le minerale|tubig|waters)\b/.test(
+      lower,
+    )
+  ) {
+    return {
+      matchedItemId: 'water_bottles',
+      category: 0,
+      unit: 'gallons',
+      shelfLifeDays: 365,
+    };
+  }
+  if (
+    /\b(tuna|sardine|sardinas|corned beef|meat ?loaf|luncheon|mackerel|pork and beans|canned|tinned|century tuna|555|mega|ligo|argentina|san marino|cdo|purefoods|vienna sausage)\b/.test(
+      lower,
+    )
+  ) {
+    return {
+      matchedItemId: 'canned_goods',
+      category: 0,
+      unit: 'cans',
+      shelfLifeDays: 540,
+    };
+  }
+  if (
+    /\b(biscuit|cracker|skyflakes|fita|rebisco|hansel|magic flakes|oats|granola|energy bar|peanut|nuts|cookie|noodle|pancit canton|lucky me|ramen|wafer|bread|snack)\b/.test(
+      lower,
+    )
+  ) {
+    return {
+      matchedItemId: 'energy_biscuits',
+      category: 0,
+      unit: 'packs',
+      shelfLifeDays: 180,
+    };
+  }
+  if (
+    /\b(paracetamol|biogesic|tempra|ibuprofen|advil|alaxan|neozep|bioflu|medicol|loperamide|diatabs|hydrite|ors|rehydration|vitamin|tablet|capsule|medicine|syrup)\b/.test(
+      lower,
+    )
+  ) {
+    return {
+      matchedItemId: 'paracetamol',
+      category: 1,
+      unit: 'tablets',
+      shelfLifeDays: 365,
+    };
+  }
+  if (
+    /\b(alcohol|betadine|povidone|antiseptic|peroxide|sanitizer|band-?aid|bandage|gauze|cotton|green cross|casino|wound|first aid)\b/.test(
+      lower,
+    )
+  ) {
+    return {
+      matchedItemId: 'antiseptic_solution',
+      category: 1,
+      unit: 'bottle',
+      shelfLifeDays: 730,
+    };
+  }
+  if (
+    /\b(diaper|pampers|huggies|eq dry|infant|formula|lactum|bonna|cerelac|baby milk)\b/.test(
+      lower,
+    )
+  ) {
+    return {
+      matchedItemId: 'rec_infant_kit',
+      category: 6,
+      unit: 'packs',
+      shelfLifeDays: 365,
+    };
+  }
+  if (/\b(dog food|cat food|pedigree|whiskas|aozi|pet food)\b/.test(lower)) {
+    return {
+      matchedItemId: 'rec_pet_kit',
+      category: 6,
+      unit: 'packs',
+      shelfLifeDays: 365,
+    };
+  }
+  if (
+    /\b(battery|batteries|alkaline|energizer|eveready|duracell|flashlight|torch|lantern)\b/.test(
+      lower,
+    )
+  ) {
+    return {
+      matchedItemId: 'spare_batteries',
+      category: 2,
+      unit: 'packs',
+      shelfLifeDays: 1095,
+    };
+  }
+  if (
+    source === 'openbeautyfacts' ||
+    /\b(soap|safeguard|bioderm|dove|wipes|sanicare|tissue|toothpaste|colgate|toothbrush|shampoo|deodorant|napkin|sanitary|modess|whisper|hygiene|cleanser|lotion|body wash)\b/.test(
+      lower,
+    )
+  ) {
+    return {
+      matchedItemId: 'wet_wipes',
+      category: 4,
+      unit: 'packs',
+      shelfLifeDays: 730,
+    };
+  }
+  return {
+    matchedItemId: null,
+    category: 0,
+    unit: 'pcs',
+    shelfLifeDays: 365,
+  };
+}
+
+async function lookupProductBarcode(
+  code: string,
+): Promise<Record<string, unknown> | null> {
+  const sources = [
+    {
+      name: 'openfoodfacts',
+      url: `https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,brands,quantity,categories,categories_tags`,
+    },
+    {
+      name: 'openbeautyfacts',
+      url: `https://world.openbeautyfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,brands,quantity,categories,categories_tags`,
+    },
+    {
+      name: 'openproductsfacts',
+      url: `https://world.openproductsfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,brands,quantity,categories,categories_tags`,
+    },
+  ];
+
+  for (const src of sources) {
+    try {
+      const resp = await fetch(src.url, {
+        headers: {
+          'user-agent': 'LifeCheckpoint/1.0 (https://lifecheckpoint.vercel.app)',
+          accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(3200),
+      });
+      if (!resp.ok) continue;
+      const data = (await resp.json()) as {
+        status?: number;
+        product?: {
+          product_name?: string;
+          product_name_en?: string;
+          brands?: string;
+          quantity?: string;
+          categories?: string;
+          categories_tags?: string[];
+        };
+      };
+      if (data.status !== 1 || !data.product) continue;
+      const p = data.product;
+      const rawName = (p.product_name_en || p.product_name || '').trim();
+      const rawBrand = (p.brands || '').split(',')[0].trim();
+      const rawQty = (p.quantity || '').trim();
+      if (!rawName && !rawBrand) continue;
+
+      let displayName = rawName || rawBrand;
+      if (
+        rawBrand &&
+        rawName &&
+        !rawName.toLowerCase().includes(rawBrand.toLowerCase())
+      ) {
+        displayName = `${rawBrand} ${rawName}`;
+      }
+      if (
+        rawQty &&
+        !displayName.toLowerCase().includes(rawQty.toLowerCase())
+      ) {
+        displayName = `${displayName} (${rawQty})`;
+      }
+      displayName = displayName.slice(0, 120);
+
+      const classifyText = [
+        displayName,
+        p.categories || '',
+        ...(Array.isArray(p.categories_tags) ? p.categories_tags : []),
+      ].join(' ');
+      const classified = classifyBarcodeProduct(classifyText, src.name);
+
+      return {
+        found: true,
+        barcode: code,
+        name: displayName,
+        brand: rawBrand.slice(0, 60),
+        matchedItemId: classified.matchedItemId,
+        category: classified.category,
+        unit: classified.unit,
+        shelfLifeDays: classified.shelfLifeDays,
+        source: src.name,
+      };
+    } catch {
+      // Try next open catalog source gracefully
+    }
+  }
+  return null;
 }
 
 async function fetchUpstreamTelemetry(
