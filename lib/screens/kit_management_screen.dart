@@ -914,10 +914,38 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
     final titleColor = isDark ? Colors.white : AppTheme.darkSlate;
     final subtleText = isDark ? Colors.white70 : AppTheme.mutedSlate;
     final displayName = localizedKitItemName(item, isFil);
-    final displayNotes = localizedKitItemNotes(item, isFil);
+    final bool hasInventory =
+        item.quantity > 0 || item.isComplete || item.isExpired || isExpiring;
+    final bool showCostPill = !item.isComplete || item.isExpired;
+    final int estCost = KitBudgetCatalog.missingItemCostPhp(item, kit.budgetTier);
+    final String? budgetTip = (kit.budgetTier == KitBudgetTier.budget && showCostPill)
+        ? KitBudgetCatalog.budgetTip(item, kit.budgetTier, isFil: isFil)
+        : null;
+
+    void handleTogglePacked() {
+      final wasComplete = item.isComplete;
+      final prevQty = kit.togglePacked(item.id);
+      if (wasComplete && prevQty > 0) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                isFil
+                    ? 'Inalis sa handa ang "$displayName".'
+                    : 'Unchecked "$displayName" (qty set to 0).',
+              ),
+              action: SnackBarAction(
+                label: isFil ? 'IBALIK' : 'UNDO',
+                onPressed: () => kit.updateQuantity(item.id, prevQty),
+              ),
+            ),
+          );
+      }
+    }
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 10),
+      margin: const EdgeInsets.only(bottom: 8),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(
@@ -926,12 +954,12 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
         ),
       ),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 10, 8, 12),
+        padding: EdgeInsets.fromLTRB(8, 8, 8, hasInventory ? 10 : 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Checkbox(
                   value: item.isComplete,
@@ -939,82 +967,104 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(5),
                   ),
-                  onChanged: (_) {
-                    final wasComplete = item.isComplete;
-                    final prevQty = kit.togglePacked(item.id);
-                    if (wasComplete && prevQty > 0) {
-                      ScaffoldMessenger.of(context)
-                        ..hideCurrentSnackBar()
-                        ..showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              isFil
-                                  ? 'Inalis sa handa ang "$displayName".'
-                                  : 'Unchecked "$displayName" (qty set to 0).',
-                            ),
-                            action: SnackBarAction(
-                              label: isFil ? 'IBALIK' : 'UNDO',
-                              onPressed: () =>
-                                  kit.updateQuantity(item.id, prevQty),
-                            ),
-                          ),
-                        );
-                    }
-                  },
+                  onChanged: (_) => handleTogglePacked(),
                 ),
                 const SizedBox(width: 2),
                 Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          displayName,
-                          style: TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w700,
-                            color: titleColor,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              '${s.categoryName(item.category)} • ${isFil ? 'Kailangan' : 'Goal'}: ${item.targetQuantity} ${item.unit}',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: subtleText,
-                              ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: handleTogglePacked,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            displayName,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: titleColor,
                             ),
-                            if (item.isPartial)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
+                          ),
+                          const SizedBox(height: 3),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                '${s.categoryName(item.category)} • ${item.targetQuantity} ${item.unit}',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: subtleText,
                                 ),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.warningAmber
-                                      .withAlpha(isDark ? 45 : 22),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  isFil ? 'Kulang Pa' : 'Low',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: isDark
-                                        ? Colors.amber.shade200
-                                        : AppTheme.warningAmber,
+                              ),
+                              if (showCostPill)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.safeGreen
+                                        .withAlpha(isDark ? 36 : 16),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    estCost == 0
+                                        ? (isFil ? '₱0 • Sa Bahay' : '₱0 • Home')
+                                        : '~${KitBudgetCatalog.formatPhp(estCost)}',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark
+                                          ? Colors.green.shade200
+                                          : const Color(0xFF065F46),
+                                    ),
                                   ),
                                 ),
+                              if (item.isPartial)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.warningAmber
+                                        .withAlpha(isDark ? 45 : 22),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    isFil ? 'Kulang Pa' : 'Low',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark
+                                          ? Colors.amber.shade200
+                                          : AppTheme.warningAmber,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (budgetTip != null) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              budgetTip,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: isDark
+                                    ? Colors.green.shade200
+                                    : const Color(0xFF065F46),
                               ),
+                            ),
                           ],
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1105,208 +1155,154 @@ class _KitManagementScreenState extends State<KitManagementScreen> {
               ],
             ),
 
-            // Single clean concise guidance line per card (zero duplicate notes + tip walls)
-            Builder(
-              builder: (_) {
-                final tier = kit.budgetTier;
-                final estCost = KitBudgetCatalog.missingItemCostPhp(item, tier);
-                final tip = KitBudgetCatalog.budgetTip(
-                  item,
-                  tier,
-                  isFil: isFil,
-                );
-                if (!item.isComplete || item.isExpired) {
-                  final text = tip != null
-                      ? '${KitBudgetCatalog.formatPhp(estCost)} est. • $tip'
-                      : (displayNotes.isNotEmpty
-                          ? '${KitBudgetCatalog.formatPhp(estCost)} est. • $displayNotes'
-                          : '${isFil ? 'Tinatayang gastos' : 'Est. cost'}: ${KitBudgetCatalog.formatPhp(estCost)}');
-                  return Padding(
-                    padding: const EdgeInsets.only(left: 50, right: 16, top: 6),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppTheme.safeGreen.withAlpha(isDark ? 28 : 12),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        text,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: isDark
-                              ? Colors.green.shade200
-                              : const Color(0xFF065F46),
-                        ),
-                      ),
-                    ),
-                  );
-                }
-                if (displayNotes.isNotEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.only(left: 50, right: 12, top: 4),
-                    child: Text(
-                      displayNotes,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: subtleText),
-                    ),
-                  );
-                }
-                return const SizedBox.shrink();
-              },
-            ),
-
-            const SizedBox(height: 10),
-            Padding(
-              padding: const EdgeInsets.only(left: 44, right: 6),
-              child: SizedBox(
-                width: double.infinity,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        _buildExpiryBadge(
-                          context,
-                          kit,
-                          item,
-                          kit.expiryAlertDays,
-                          isDark,
-                          isFil,
-                        ),
-                        if (item.isExpired || isExpiring) ...[
-                          InkWell(
-                            onTap: () {
-                              final nextYear = DateTime.now()
-                                  .add(const Duration(days: 365));
-                              kit.markItemReplaced(item.id, nextYear);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  backgroundColor: AppTheme.safeGreen,
-                                  content: Text(
-                                    isFil
-                                        ? 'Napalitan ang $displayName (+1 taon)!'
-                                        : '$displayName marked restocked (+1 yr)!',
+            // Progressive disclosure: only show Expiry & Quantity stepper once the user packs/scans this item
+            if (hasInventory) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.only(left: 44, right: 6),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _buildExpiryBadge(
+                            context,
+                            kit,
+                            item,
+                            kit.expiryAlertDays,
+                            isDark,
+                            isFil,
+                          ),
+                          if (item.isExpired || isExpiring) ...[
+                            InkWell(
+                              onTap: () {
+                                final nextYear = DateTime.now()
+                                    .add(const Duration(days: 365));
+                                kit.markItemReplaced(item.id, nextYear);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    backgroundColor: AppTheme.safeGreen,
+                                    content: Text(
+                                      isFil
+                                          ? 'Napalitan ang $displayName (+1 taon)!'
+                                          : '$displayName marked restocked (+1 yr)!',
+                                    ),
+                                  ),
+                                );
+                              },
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.safeGreen,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  isFil ? 'Napalitan (+1 yr)' : 'Restocked (+1 yr)',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
                                   ),
                                 ),
-                              );
-                            },
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppTheme.safeGreen,
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                isFil ? 'Napalitan (+1 yr)' : 'Restocked (+1 yr)',
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
                               ),
                             ),
-                          ),
-                          InkWell(
-                            onTap: () =>
-                                _quickReplaceItem(context, kit, item, isFil),
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: (item.isExpired
+                            InkWell(
+                              onTap: () =>
+                                  _quickReplaceItem(context, kit, item, isFil),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: (item.isExpired
+                                          ? AppTheme.dangerRed
+                                          : AppTheme.warningAmber)
+                                      .withAlpha(isDark ? 65 : 28),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  isFil ? 'Petsa' : 'Pick Date',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: item.isExpired
                                         ? AppTheme.dangerRed
-                                        : AppTheme.warningAmber)
-                                    .withAlpha(isDark ? 65 : 28),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                isFil ? 'Petsa' : 'Pick Date',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: item.isExpired
-                                      ? AppTheme.dangerRed
-                                      : AppTheme.warningAmber,
+                                        : AppTheme.warningAmber,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
-                    ),
-                    // Compact inline stepper
-                    Container(
-                      decoration: BoxDecoration(
-                        color: isDark ? AppTheme.darkElevated : AppTheme.surfaceBg,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color:
-                              isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                      ),
+                      // Compact inline stepper
+                      Container(
+                        decoration: BoxDecoration(
+                          color: isDark ? AppTheme.darkElevated : AppTheme.surfaceBg,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color:
+                                isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              constraints:
+                                  const BoxConstraints(minWidth: 36, minHeight: 36),
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(Icons.remove_rounded, size: 18),
+                              color: subtleText,
+                              onPressed: item.quantity > 0
+                                  ? () =>
+                                      kit.updateQuantity(item.id, item.quantity - 1)
+                                  : null,
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              child: Text(
+                                '${item.quantity}/${item.targetQuantity}',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: titleColor,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              constraints:
+                                  const BoxConstraints(minWidth: 36, minHeight: 36),
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(Icons.add_rounded, size: 18),
+                              color: isDark
+                                  ? Colors.lightBlue.shade200
+                                  : AppTheme.primaryNavy,
+                              onPressed: () =>
+                                  kit.updateQuantity(item.id, item.quantity + 1),
+                            ),
+                          ],
                         ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            constraints:
-                                const BoxConstraints(minWidth: 36, minHeight: 36),
-                            padding: EdgeInsets.zero,
-                            icon: const Icon(Icons.remove_rounded, size: 18),
-                            color: subtleText,
-                            onPressed: item.quantity > 0
-                                ? () =>
-                                    kit.updateQuantity(item.id, item.quantity - 1)
-                                : null,
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                            child: Text(
-                              '${item.quantity}/${item.targetQuantity}',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w800,
-                                color: titleColor,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            constraints:
-                                const BoxConstraints(minWidth: 36, minHeight: 36),
-                            padding: EdgeInsets.zero,
-                            icon: const Icon(Icons.add_rounded, size: 18),
-                            color: isDark
-                                ? Colors.lightBlue.shade200
-                                : AppTheme.primaryNavy,
-                            onPressed: () =>
-                                kit.updateQuantity(item.id, item.quantity + 1),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),

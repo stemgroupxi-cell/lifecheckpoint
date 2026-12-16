@@ -52,21 +52,21 @@ class _TierPrice {
 class KitBudgetCatalog {
   static const Map<String, _TierPrice> _catalog = {
     'water_bottles': _TierPrice(
-      budget: 12,
-      standard: 25,
-      comprehensive: 40,
+      budget: 15,
+      standard: 65,
+      comprehensive: 95,
       budgetTipEn:
-          'Tipid swap: Refill clean 1.5L bottles from a ₱30 Manila water station & rotate every 6 months.',
+          'Tipid swap: Refill clean 1-gallon (4L) containers at a ₱30 Manila water station & rotate every 6 months.',
       budgetTipFil:
-          'Tipid tip: Magpa-refill sa ₱30 water station gamit ang malinis na 1.5L bote; palitan kada 6 buwan.',
+          'Tipid tip: Magpa-refill ng malinis na 1-gallon (4L) sa ₱30 water station; palitan kada 6 buwan.',
       standardTipEn:
-          'Sealed 1L purified bottled water (Wilkins, Nature\'s Spring, Absolute) stored cool.',
+          'Sealed 4L/1-gallon purified water (Wilkins, Nature\'s Spring, Absolute) stored cool.',
       standardTipFil:
-          'Selyadong 1L bottled water (Wilkins, Nature\'s Spring, Absolute) sa malamig na lugar.',
+          'Selyadong 4L/1-gallon na tubig (Wilkins, Nature\'s Spring, Absolute) sa malamig na lugar.',
       comprehensiveTipEn:
-          'Sealed purified bottles plus Aquatabs water purification tablets as backup.',
+          'Sealed distilled 1-gallon jugs plus Aquatabs water purification tablets as backup.',
       comprehensiveTipFil:
-          'Selyadong tubig at dagdag na water purification tablets bilang backup.',
+          'Selyadong distilled 1-gallon na tubig at water purification tablets bilang backup.',
     ),
     'canned_goods': _TierPrice(
       budget: 24,
